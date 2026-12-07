@@ -7,6 +7,7 @@ import { patternOf } from "./motion.js";
 import { recovery, musclesOf } from "./recovery.js";
 import { MUSCLES } from "./body.js";
 import { roles } from "./biomech.js";
+import { ZONE_RE, sensitiveZones } from "./kinesio.js";
 import { targets, dayOf, dayKey, dayTotals, waterGoal } from "./nutrition.js";
 import { dailyAdjust } from "./nutriadapt.js";
 import { plannedTarget, readinessScore, readinessVerdict } from "./engine.js";
@@ -21,35 +22,30 @@ const DAYS = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dima
 /* ---------- Zones sensibles ---------- */
 // Gênes signalées (quiz d'accueil, « retiens que j'ai mal au genou »…) → mouvements à surveiller et consigne
 export const ZONES = {
-  shoulder: { re: /epaule/, title: "Épaule sensible", pats: ["press_h", "press_v", "pushup", "dips", "raise", "fly", "pull_v"],
+  shoulder: { re: ZONE_RE.shoulder, title: "Épaule sensible", pats: ["press_h", "press_v", "pushup", "dips", "raise", "fly", "pull_v"],
     tip: "échauffe la coiffe (rotations avec élastique), garde les coudes à 45° sur les développés et reste dans une amplitude sans douleur.",
     short: "coudes à 45°, amplitude sans douleur, et on arrête si ça pince." },
-  back: { re: /\bdos\b|lombaire|lumbago|sciatique/, title: "Dos sensible", pats: ["squat", "hinge", "row", "press_v"],
+  back: { re: ZONE_RE.back, title: "Dos sensible", pats: ["squat", "hinge", "row", "press_v"],
     tip: "gaine avant chaque répétition (inspire, serre les abdos), garde le dos plat et ne cherche pas la charge maximale aujourd'hui.",
     short: "gaine avant chaque répétition et garde le dos plat." },
-  knee: { re: /genou/, title: "Genou sensible", pats: ["squat", "lunge", "legext"],
+  knee: { re: ZONE_RE.knee, title: "Genou sensible", pats: ["squat", "lunge", "legext"],
     tip: "genoux dans l'axe des pieds, descends seulement tant que c'est sans douleur et évite les à-coups en bas du mouvement.",
     short: "genoux dans l'axe des pieds, sans à-coup en bas." },
-  wrist: { re: /poignet/, title: "Poignet sensible", pats: ["press_h", "pushup", "press_v", "curl", "plank"],
+  wrist: { re: ZONE_RE.wrist, title: "Poignet sensible", pats: ["press_h", "pushup", "press_v", "curl", "plank"],
     tip: "poignets droits dans l'axe de l'avant-bras ; les haltères ou les poignées neutres soulagent.",
     short: "poignets droits, dans l'axe de l'avant-bras." },
-  elbow: { re: /coude/, title: "Coude sensible", pats: ["tri_ext", "curl", "press_h", "dips", "pull_v"],
+  elbow: { re: ZONE_RE.elbow, title: "Coude sensible", pats: ["tri_ext", "curl", "press_h", "dips", "pull_v"],
     tip: "monte en charge progressivement, ne verrouille pas brutalement le bras et allège si ça tire.",
     short: "pas de verrouillage brutal, allège si ça tire." },
-  neck: { re: /nuque|cervical|\bcou\b/, title: "Nuque sensible", pats: ["shrug", "press_v", "crunch", "plank"],
+  neck: { re: ZONE_RE.neck, title: "Nuque sensible", pats: ["shrug", "press_v", "crunch", "plank"],
     tip: "regard neutre, menton légèrement rentré, et ne tire jamais sur la tête.",
     short: "regard neutre, menton légèrement rentré." },
-  ankle: { re: /cheville|\bpied\b|achille/, title: "Cheville sensible", pats: ["squat", "lunge", "calf", "cardio"],
+  ankle: { re: ZONE_RE.ankle, title: "Cheville sensible", pats: ["squat", "lunge", "calf", "cardio"],
     tip: "échauffe-la (cercles, montées sur pointes), garde des appuis stables et évite les sauts aujourd'hui.",
     short: "appuis stables, pas de sauts aujourd'hui." },
 };
-const HURT = /\bmal\b|douleur|gene|prudence|bless|fragil|sensib|tendin|opere|operation|hernie|entorse|luxation/;
-
-// Zones à ménager, d'après la mémoire du coach
-export function sensitiveZones(st = state) {
-  const texts = (st.memory || []).map(m => norm(m.text)).filter(t => HURT.test(t));
-  return Object.keys(ZONES).filter(z => texts.some(t => ZONES[z].re.test(t)));
-}
+// Zones à ménager, d'après la mémoire du coach : kinesio.js (une seule source pour les conseils et le moteur)
+export { sensitiveZones };
 const zoneOf = (exId, zones) => zones.find(z => ZONES[z].pats.includes(patternOf(exId)));
 
 /* ---------- Respiration et tempo ---------- */
