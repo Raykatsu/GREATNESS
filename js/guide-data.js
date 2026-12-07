@@ -21,7 +21,7 @@ export const SECTIONS = [
 ];
 
 // Fonctions que le guide sait ouvrir directement (go.fn)
-export const FNS = ["manual", "body3d", "intervals", "goal", "recovery", "story", "health", "targets", "music", "dance", "coaches", "feedback", "demo", "cam", "video"];
+export const FNS = ["manual", "kin_muscle", "kin_moves", "kin_program", "body3d", "intervals", "goal", "recovery", "story", "health", "targets", "music", "dance", "coaches", "feedback", "demo", "cam", "video"];
 
 const did = s => (s.sessions || []).length > 0;
 const ate = s => Object.values(s.food || {}).some(d => d?.items?.length);
@@ -71,6 +71,12 @@ export const ITEMS = [
     d: "Des séances douces pour le dos, la nuque, les épaules, les genoux, les hanches et les poignets, plus la mobilité et la souplesse. Ce n'est pas un avis médical." },
   { id: "manual", sec: "train", ic: "📕", t: "Manuel des exercices", w: "Séances → Manuel des exercices", go: { fn: "manual" },
     d: "Tous les mouvements rangés par muscle sur une vraie planche d'anatomie, avec une recherche et la démo animée de chacun." },
+  { id: "kin_muscle", sec: "train", ic: "🫀", t: "La fiche de chaque muscle", w: "Séances → Manuel → un muscle", go: { fn: "kin_muscle" },
+    d: "D'où il part, où il s'attache, ce qu'il fait, ses portions et l'exercice qui vise chacune : le haut des pecs, le chef long du triceps, le soléaire…" },
+  { id: "kin_moves", sec: "train", ic: "🦴", t: "Comprendre le mouvement", w: "Séances → Manuel → Comprendre le mouvement", go: { fn: "kin_moves" },
+    d: "Flexion, extension, abduction, rotations ; les plans sagittal, frontal et transversal ; concentrique et excentrique. Chaque notion avec sa démo." },
+  { id: "kin_program", sec: "train", ic: "🧭", t: "Programmer l'entraînement", w: "Séances → Manuel → Programmer l'entraînement", go: { fn: "kin_program" },
+    d: "Volume, intensité, fréquence, densité, progression et délestage : les repères, les splits, des semaines types, et où tu en es cette semaine." },
   { id: "body3d", sec: "train", ic: "🧍", t: "Le corps en 3D", w: "Séances → Manuel → Voir en 3D", go: { fn: "body3d" },
     d: "Fais tourner le corps humain au doigt, zoome, et touche un muscle pour le nommer et voir ses exercices." },
   { id: "intervals", sec: "train", ic: "⏲️", t: "Minuteur d'intervalles", w: "Séances → Minuteur d'intervalles", go: { fn: "intervals" },

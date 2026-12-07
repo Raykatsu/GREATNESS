@@ -1,11 +1,14 @@
 // Manuel des exercices : la bibliothèque complète des mouvements, à parcourir par muscle. On touche un muscle sur la
-// planche anatomique, on voit les exercices qui le travaillent, et chacun ouvre sa démo animée (js/demo.js). La planche
+// planche anatomique, on voit sa fiche (origine, insertion, fonctions, portions et le meilleur exercice de chacune) et les
+// exercices qui le travaillent ; chacun ouvre sa démo animée (js/demo.js). Deux chapitres : « Comprendre le mouvement »
+// (mouvements articulaires, plans) et « Programmer l'entraînement » (les repères, reliés à tes données). La planche
 // vient de rendus 3D du modèle libre BodyParts3D / Z-Anatomy (js/anatomy.js), hors ligne, créditée en bas du manuel.
-// Une recherche cherche dans tous les exercices.
+// Une recherche cherche dans tous les exercices, les fiches des muscles et les notions des chapitres.
 import { EXERCISES, EQUIP } from "./data.js";
 import { MUSCLES, bodyMap } from "./body.js";
 import { ANAT_DIR, ANAT_CREDIT } from "./anatomy.js";
 import { musclesOf } from "./recovery.js";
+import { muscleFiche, chapterMoves, chapterProgram, kinesioSearch } from "./kinesio-ui.js";
 import { $, $$, esc, I, sheet } from "./ui.js";
 
 const svg = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
@@ -51,12 +54,16 @@ const row = id => {
     <span class="grow"><b>${esc(ex.name)}</b><span class="xs muted">${tag(ex)}</span></span>${I.play}</button>`;
 };
 
-export function openManual() {
+const CHAPTERS = { moves: ["Comprendre le mouvement", "Mouvements articulaires, plans et axes, où la charge pèse"],
+  program: ["Programmer l'entraînement", "Volume, intensité, fréquence, densité, progression : les repères et où tu en es"] };
+
+// opts : muscle à ouvrir directement, ou chapitre (« moves », « program ») avec une ancre
+export function openManual({ muscle: m0 = null, chapter: c0 = null, anchor = null } = {}) {
   const idx = muscleIndex();
   const sh = sheet(`<div class="manual">
     <div class="eyebrow">${BOOK} Manuel</div>
     <h2 class="h2">Exercices</h2>
-    <label class="mnl-search">${I.search}<input type="search" id="mnl-q" placeholder="Chercher un exercice ou un muscle…" autocomplete="off" aria-label="Chercher un exercice ou un muscle"></label>
+    <label class="mnl-search">${I.search}<input type="search" id="mnl-q" placeholder="Chercher un exercice, un muscle, une notion…" autocomplete="off" aria-label="Chercher un exercice, un muscle ou une notion"></label>
     <div class="mnl-body" id="mnl-body"></div>
   </div>`, { z: 70 });
   const body = $("#mnl-body", sh.el), q = $("#mnl-q", sh.el);
@@ -67,6 +74,7 @@ export function openManual() {
         <span class="mnl-nat" aria-hidden="true"><img src="${ANAT_DIR}natural-front.webp" alt="" draggable="false" decoding="async"/><img src="${ANAT_DIR}natural-back.webp" alt="" draggable="false" decoding="async"/></span>
         <div class="mnl-hero-t"><p class="small muted">Le corps humain en 3D, muscle par muscle. Touche un muscle pour voir les exercices qui le travaillent.</p>
           <button type="button" class="btn btn-primary btn-sm b3d-open mt-s" id="mnl-3d">${I.cube} Voir en 3D</button></div></div>
+      <div class="mnl-chs">${Object.entries(CHAPTERS).map(([k, [t, d]]) => `<button type="button" class="mnl-ch" data-ch="${k}"><span class="grow"><b>${esc(t)}</b><span class="xs muted">${esc(d)}</span></span>${I.chev}</button>`).join("")}</div>
       <div class="mnl-grid">${ORDER.filter(([m]) => idx[m].p.length).map(([m, zone]) => `
       <button type="button" class="mnl-mus" data-m="${m}">
         <span class="mnl-fig">${bodyMap({}, { cls: only(m), label: MUSCLES[m] })}</span>
@@ -74,6 +82,7 @@ export function openManual() {
       </button>`).join("")}</div>
       <p class="mnl-credit xs dim">${esc(ANAT_CREDIT)}</p>`;
     $$(".mnl-mus", body).forEach(b => b.onclick = () => muscle(b.dataset.m));
+    $$(".mnl-ch", body).forEach(b => b.onclick = () => chapter(b.dataset.ch));
     // corps 3D : chargé seulement quand on s'en sert ; « Voir les exercices » ouvre le muscle touché ici
     $("#mnl-3d", body).onclick = () => import("./body3d.js").then(m => m.openBody3D({ onMuscle: x => (idx[x]?.p.length ? muscle(x) : grid()) }));
   };
@@ -85,10 +94,23 @@ export function openManual() {
     body.innerHTML = `<button type="button" class="mnl-back" id="mnl-back">${I.back} Tous les muscles</button>
       <div class="mnl-head"><span class="mnl-fig big">${bodyMap({}, { cls: only(m), label: MUSCLES[m] })}</span>
         <div><h3 class="h3">${esc(MUSCLES[m])}</h3><span class="xs muted">${p.length} exercices principaux${s.length ? ` · ${s.length} en soutien` : ""}</span></div></div>
+      ${muscleFiche(m)}
+      <h4 class="demo-h">Tous ses exercices</h4>
       <div class="mnl-list">${p.map(row).join("")}</div>
       ${s.length ? `<h4 class="demo-h">Le fait aussi travailler</h4><div class="mnl-list">${s.map(row).join("")}</div>` : ""}`;
     $("#mnl-back", body).onclick = grid;
   };
+
+  // Un chapitre : la notion cherchée défile à l'écran
+  const chapter = (k, at = null) => {
+    body.scrollTop = 0;
+    body.innerHTML = `<button type="button" class="mnl-back" id="mnl-back">${I.back} Le manuel</button>
+      <h3 class="h3 mnl-cht">${esc(CHAPTERS[k][0])}</h3>${k === "moves" ? chapterMoves() : chapterProgram()}`;
+    $("#mnl-back", body).onclick = grid;
+    if (at) requestAnimationFrame(() => { const el = body.querySelector(`#${at}`); if (el) { el.scrollIntoView({ block: "start" }); el.classList.add("kin-hit"); } });
+  };
+  // « Fiche du muscle » depuis une notion
+  body.addEventListener("click", e => { const b = e.target.closest("[data-kin-muscle]"); if (b) muscle(b.dataset.kinMuscle); });
 
   // Recherche : à plat, dans le nom, le muscle et le matériel
   const search = raw => {
@@ -97,11 +119,17 @@ export function openManual() {
       const ex = EXERCISES[id];
       return fold(`${ex.name} ${ex.muscle} ${EQUIP[ex.equip] || ""}`).includes(needle);
     }).sort((a, b) => EXERCISES[a].name.localeCompare(EXERCISES[b].name, "fr"));
-    body.innerHTML = hits.length
-      ? `<div class="mnl-list">${hits.map(row).join("")}</div>`
-      : `<div class="card empty">${I.search}<b>Aucun exercice trouvé</b>Essaie un autre mot : un muscle, un matériel, le nom du mouvement.</div>`;
+    const kin = kinesioSearch(raw);
+    body.innerHTML = hits.length || kin.length
+      ? `${kin.length ? `<div class="mnl-list">${kin.map((h, i) => `<button type="button" class="mnl-ex mnl-kin" data-kin="${i}"><span class="grow"><b>${esc(h.title)}</b><span class="xs muted ellipsis">${esc(h.sub)}</span></span>${I.chev}</button>`).join("")}</div>` : ""}
+        ${hits.length ? `<div class="mnl-list">${hits.map(row).join("")}</div>` : ""}`
+      : `<div class="card empty">${I.search}<b>Rien trouvé</b>Essaie un autre mot : un muscle, un matériel, le nom du mouvement, une notion (flexion, plan sagittal, volume…).</div>`;
+    $$("[data-kin]", body).forEach(b => b.onclick = () => { const h = kin[+b.dataset.kin]; if (h.kind === "muscle") muscle(h.key); else chapter(h.key, h.anchor); });
   };
 
   q.addEventListener("input", () => (q.value.trim() ? search(q.value) : grid()));
-  grid();
+  if (m0 && idx[m0]) muscle(m0);
+  else if (c0 && CHAPTERS[c0]) chapter(c0, anchor);
+  else grid();
+  return sh;
 }

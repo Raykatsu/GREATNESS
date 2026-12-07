@@ -5,7 +5,7 @@ import { CLASSICS, CLASSIC_DAYS } from "./classics.js";
 import { LOC } from "./i18n.js";
 
 // Jours (0 = lundi) et séances selon le nombre de jours et le matériel.
-const LAYOUTS = {
+export const LAYOUTS = {
   gym: {
     2: [[0, "full_a"], [3, "full_b"]],
     3: [[0, "push"], [2, "pull"], [4, "legs"]],

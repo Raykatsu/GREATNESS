@@ -11,7 +11,7 @@
 // Aucun affichage ici : tout est testé dans Node. Textes rédigés pour l'app, à partir de connaissances générales.
 import { EXERCISES, EQUIP } from "./data.js";
 import { patternOf } from "./motion.js";
-import { moveOf } from "./moves.js";
+import { moveOf, sayOf } from "./moves.js";
 import { roles } from "./biomech.js";
 import { state } from "./store.js";
 
@@ -494,9 +494,27 @@ const MISTAKES_EX = {
   incline: [["Banc trop incliné", "au-delà de 30-45°, les épaules prennent le relais du haut des pecs"]],
   incline_db: [["Banc trop incliné", "au-delà de 30-45°, les épaules prennent le relais du haut des pecs"]],
 };
-// Erreurs d'un exercice : [{ err, why }]
+// Conséquences des erreurs propres à un exercice (consignes de sa démo, moves.js)
+const CONSEQ = {
+  "Épaules qui avancent": "l'avant de l'épaule prend le relais des pecs",
+  "Fesses qui décollent du siège en bas": "le bas du dos s'arrondit sous la charge",
+  "Genoux verrouillés en haut": "l'articulation encaisse la charge au lieu des quadriceps",
+  "Genoux qui rentrent": "le genou se tord sous la charge",
+  "Genoux qui dépassent les orteils": "le genou encaisse plus de pression",
+  "Mains appuyées sur les cuisses": "les bras soulagent les cuisses : moins de travail",
+  "Bloquer sa respiration": "la tension monte et tu tiens moins longtemps",
+  "Plier les hanches": "le buste se casse : les ischios ne freinent plus vraiment",
+  "Tomber d'un coup": "les ischios encaissent un à-coup au lieu de freiner",
+  "Lâcher la charge d'un coup": "à-coup sur la hanche, muscle moins travaillé",
+  "Se pencher en avant": "le buste aide : le muscle travaille moins",
+  "Atterrir jambes tendues": "les genoux et le dos encaissent le choc",
+  "Redescendre en sautant en arrière": "le tendon d'Achille encaisse un choc inutile",
+  "Box trop haute": "tu atterris en boule, genoux mal placés : risque de chute",
+};
+// Erreurs d'un exercice : [{ err, why }] ; celles de sa démo (moves.js) remplacent celles du pattern
 export function mistakesOf(id) {
-  const list = [...(MISTAKES_EX[id] || []), ...(MISTAKES[patternOf(id)] || MISTAKES.stretch)];
+  const own = (sayOf(id).mistakes || []).map(t => { const [err, ...why] = t.split(" : "); return [err, why.join(" : ") || CONSEQ[err] || ""]; }).filter(([, why]) => why);
+  const list = [...(MISTAKES_EX[id] || []), ...(own.length ? own : MISTAKES[patternOf(id)] || MISTAKES.stretch)];
   return list.map(([err, why]) => ({ err, why }));
 }
 
@@ -519,6 +537,36 @@ export function likelyZone(id) {
   const s = exerciseInfo(id)?.stress || {};
   return Object.entries(s).sort((a, b) => b[1] - a[1])[0]?.[0] || null;
 }
+
+/* ---------- Volume et fréquence : séries effectives par muscle ---------- */
+// Séries effectives d'une liste d'exercices ({ id, sets }) : 1 par série pour les muscles principaux, ½ pour ceux qui
+// aident (comme weeklySets) ; les étirements ne comptent pas
+export function effectiveSets(items = []) {
+  const out = {};
+  for (const it of items) {
+    if (!isStrength(it.id)) continue;
+    const mus = moveOf(it.id).mus || {}, n = it.sets || 0;
+    for (const m of mus.p || []) out[m] = (out[m] || 0) + n;
+    for (const m of mus.s || []) out[m] = (out[m] || 0) + n * 0.5;
+  }
+  return out;
+}
+// Une séance « compte » pour un muscle à partir de 1,5 série effective (2 séries directes, ou 3 en soutien)
+export const HIT = 1.5;
+// Combien de séances ont fait travailler chaque muscle ces 7 derniers jours
+export function weekFrequency(sessions = [], now = Date.now()) {
+  const out = {};
+  for (const s of sessions) {
+    if (!(s.date > now - 7 * 864e5 && s.date <= now)) continue;
+    const per = {};
+    for (const set of s.sets || []) per[set.exId] = (per[set.exId] || 0) + 1;
+    const eff = effectiveSets(Object.entries(per).map(([id, sets]) => ({ id, sets })));
+    for (const [m, n] of Object.entries(eff)) if (n >= HIT) out[m] = (out[m] || 0) + 1;
+  }
+  return out;
+}
+// Muscles principaux suivis pour la fréquence et le volume de la semaine
+export const MAIN_MUSCLES = ["pecs", "lats", "delts", "quads", "hams", "glutes"];
 
 /* ---------- Pour l'affichage : textes prêts ---------- */
 export const planeName = k => PLANES[k]?.name || "";
