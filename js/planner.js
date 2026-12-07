@@ -3,6 +3,9 @@ import { GOALS, EXERCISES } from "./data.js";
 import { state, save, getProgram, sessionsOn, weekStart } from "./store.js";
 import { CLASSICS, CLASSIC_DAYS } from "./classics.js";
 import { LOC } from "./i18n.js";
+import { SLOTS, chooseExercises, whyPick, isStrength, sensitiveZones } from "./kinesio.js";
+import { recovery } from "./recovery.js";
+import { balanceOf } from "./balance.js";
 
 // Jours (0 = lundi) et séances selon le nombre de jours et le matériel.
 export const LAYOUTS = {
@@ -146,7 +149,10 @@ export const GROUP_SETS = {
 
 const ALLOWED = { gym: null, db: ["db", "bw", "band", "kb"], home: ["bw", "band"] };
 
-export function generateSession({ groups = ["full"], minutes = 45, equipment = state.profile.equipment, goal = state.profile.goal, name } = {}) {
+// Une séance générée (Créer, coach local, rattrapage) : chaque exercice est choisi comme le ferait un kinésiologue
+// (js/kinesio.js : fonctions du muscle couvertes, pas de doublon, gros mouvements libres d'abord, objectif, matériel,
+// récupération, muscles en retard, zones sensibles), et dit pourquoi en une phrase (whyBio)
+export function generateSession({ groups = ["full"], minutes = 45, equipment = state.profile.equipment, goal = state.profile.goal, name, rand = Math.random } = {}) {
   const keys = [...new Set(groups.flatMap(g => GROUP_SETS[g] || [g]).filter(g => GROUPS[g]))];
   if (!keys.length) keys.push(...GROUP_SETS.full);
   const allowed = ALLOWED[equipment] || null;
@@ -154,33 +160,39 @@ export function generateSession({ groups = ["full"], minutes = 45, equipment = s
   const onlyCardio = keys.every(k => k === "cardio" || k === "mobilite");
   const count = Math.max(3, Math.min(9, Math.round(minutes / (onlyCardio ? 5 : 7))));
   // candidats par groupe, dans l'ordre de la bibliothèque (exercices de base d'abord)
-  const pools = keys.map(k => Object.entries(EXERCISES)
-    .filter(([, e]) => GROUPS[k].muscles.includes(e.muscle) && (!allowed || allowed.includes(e.equip)))
-    .map(([id]) => id));
-  const picked = [];
-  for (let round = 0; picked.length < count && round < 6; round++) {
-    pools.forEach(pool => {
-      if (picked.length >= count) return;
-      // un peu de variété : on pioche parmi les 3 premiers restants
-      const left = pool.filter(id => !picked.includes(id));
-      if (!left.length) return;
-      const choice = left[Math.floor(Math.random() * Math.min(round === 0 ? 2 : 3, left.length))];
-      picked.push(choice);
-    });
+  const pools = Object.fromEntries(keys.map(k => [k, Object.entries(EXERCISES)
+    .filter(([id, e]) => !e.custom && GROUPS[k].muscles.includes(e.muscle) && (!allowed || allowed.includes(e.equip)) && (!SLOTS[k] || isStrength(id)))
+    .map(([id]) => id)]));
+  // combien d'exercices par groupe : chacun son tour
+  const quota = Object.fromEntries(keys.map(k => [k, 0]));
+  for (let r = 0, n = 0; n < count && r < 9; r++) for (const k of keys) { if (n < count && quota[k] < pools[k].length) { quota[k]++; n++; } }
+  // musculation : le choix raisonné ; cardio et mobilité : un peu de variété parmi les premiers
+  const sessions = state.sessions || [];
+  const strong = Object.fromEntries(keys.filter(k => SLOTS[k] && quota[k]).map(k => [k, pools[k]]));
+  const nStrong = keys.filter(k => SLOTS[k]).reduce((a, k) => a + quota[k], 0);
+  const bal = balanceOf(sessions);
+  const choice = nStrong ? chooseExercises(strong, { count: nStrong, goal, rec: recovery(sessions), low: bal.enough ? bal.low : [], zones: sensitiveZones(), rand }) : { ids: [], why: {} };
+  const picked = [...choice.ids];
+  for (const k of keys.filter(k => !SLOTS[k])) {
+    for (let i = 0; i < quota[k]; i++) {
+      const left = pools[k].filter(id => !picked.includes(id));
+      if (left.length) picked.push(left[Math.floor(rand() * Math.min(i === 0 ? 2 : 3, left.length))]);
+    }
   }
   const exercises = picked.map((id, i) => {
     const e = EXERCISES[id];
     const last = state.lifts[id];
+    const whyBio = choice.why[id] ? whyPick(id, choice.why[id]) : "";
     if (e.type === "time") {
       const mob = e.muscle === "Mobilité", machine = e.equip === "machine";
-      return { id, sets: machine ? 1 : mob ? 2 : 3, reps: machine ? [300, 600] : mob ? [40, 60] : [30, 45], weight: 0, rest: mob ? 10 : machine ? 30 : 45, rpe: mob ? 5 : 7 };
+      return { id, sets: machine ? 1 : mob ? 2 : 3, reps: machine ? [300, 600] : mob ? [40, 60] : [30, 45], weight: 0, rest: mob ? 10 : machine ? 30 : 45, rpe: mob ? 5 : 7, ...(whyBio ? { whyBio } : {}) };
     }
     const main = i < 2 && e.type === "load";
     const defW = { machine: 20, cable: 10, bar: 20, smith: 20, db: 10, kb: 12 }[e.equip] || 0;
     return {
       id, sets: main ? 4 : 3, reps: main ? g.mainReps : g.accReps,
       weight: e.type === "load" ? last?.weight || defW : 0,
-      rest: main ? g.mainRest : g.accRest + 15, rpe: g.rpe,
+      rest: main ? g.mainRest : g.accRest + 15, rpe: g.rpe, ...(whyBio ? { whyBio } : {}),
     };
   });
   const isFull = groups.includes("full") || keys.length > 3;

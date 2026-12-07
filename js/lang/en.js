@@ -6526,4 +6526,12 @@ export default {
   "tu atterris en boule, genoux mal placés : risque de chute": "you land hunched, knees misplaced: risk of falling",
   "Étiré": "Stretched",
   "à-coup sur la hanche, muscle moins travaillé": "a jolt on the hip, less work for the muscle",
+  "autre plan, moins de contrainte sur": "a different plane, less stress on",
+  "moins de contrainte sur": "less stress on",
+  "plutôt que": "rather than",
+  "prise neutre qui ménage": "a neutral grip that spares",
+  "tension douce, moins de contrainte sur": "gentle tension, less stress on",
+  "trajectoire guidée qui ménage": "a guided path that spares",
+  "un muscle en retard ces dernières semaines.": "a muscle that has fallen behind in recent weeks.",
+  "isolation : ": "isolation: ",
 };

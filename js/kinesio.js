@@ -568,6 +568,143 @@ export function weekFrequency(sessions = [], now = Date.now()) {
 // Muscles principaux suivis pour la fréquence et le volume de la semaine
 export const MAIN_MUSCLES = ["pecs", "lats", "delts", "quads", "hams", "glutes"];
 
+/* ---------- Choisir les exercices d'une séance (planner.generateSession, séances du coach et de l'IA) ---------- */
+// Les fonctions à couvrir dans chaque groupe, dans l'ordre : 2 exercices pecs = une poussée à plat + une inclinée ou un
+// écarté ; dos = un tirage vertical + un horizontal ; jambes = un dominant genou + un dominant hanche ; bras = une
+// position étirée + une raccourcie ; épaules = l'avant (développé), le milieu (élévations), l'arrière
+export const SLOTS = {
+  pecs: [["flat"], ["incline", "fly"], ["fly", "incline"]],
+  dos: [["vertical"], ["horizontal"], ["pullover", "lumbar"]],
+  epaules: [["press"], ["lateral"], ["rear"], ["front", "shrug"]],
+  biceps: [["stretch"], ["short"], ["neutral"], ["grip"]],
+  triceps: [["stretch"], ["short"], ["press"]],
+  jambes: [["knee"], ["hip", "hams"], ["hams", "hip"], ["calf"]],
+  fessiers: [["thrust"], ["hinge", "unilateral"], ["abduction"]],
+  abdos: [["flexion", "hipflex"], ["anti_ext", "anti_rot"], ["rotation", "anti_rot"]],
+};
+// À mi-course (curl, extension classique) : couvre à moitié une position étirée ou raccourcie
+const PARTIAL = { stretch: ["mid"], short: ["mid"], neutral: ["mid"] };
+// Muscles d'un exercice pas remis : celui du moins récupéré de ses muscles principaux (recovery.js)
+const readyOf = (id, rec) => { const p = (moveOf(id).mus?.p || []).filter(m => rec?.[m]); return p.length ? Math.min(...p.map(m => rec[m].ready)) : 1; };
+
+// Score d'un candidat, avec les raisons (pour l'explication) ; null : exclu
+// ctx : { g, picked (ids de la séance), goal, rec, low (muscles en retard), zones, force (doublon permis du mouvement principal) }
+export function scoreExercise(id, ctx) {
+  const i = exerciseInfo(id);
+  if (!i?.strength) return null;
+  const { g = i.g, picked = [], goal = "muscle", rec = null, low = [], zones = [] } = ctx;
+  if (picked.includes(id)) return null;
+  const mine = picked.map(exerciseInfo).filter(x => x?.strength && x.g === g);
+  const sig = signature(id), dup = picked.some(x => signature(x) === sig);
+  const mainDup = goal === "force" && mine.length === 1 && mine[0].fn === i.fn && mine[0].big && i.big;
+  if (dup && !mainDup) return null;
+  let score = 0;
+  const why = [];
+  // couvrir les fonctions du groupe
+  const slots = SLOTS[g] || [];
+  // chaque exercice déjà choisi remplit une seule case, dans l'ordre
+  const done = new Set(mine.map(x => x.fn)), used = mine.map(() => false);
+  const open = slots.filter(sl => { const j = mine.findIndex((x, k) => !used[k] && sl.includes(x.fn)); if (j >= 0) { used[j] = true; return false; } return true; });
+  if (open[0]?.includes(i.fn)) { score += 6; why.push("fn"); }
+  else if (open.some(sl => sl.includes(i.fn))) score += 3;
+  else if (open[0]?.some(f => PARTIAL[f]?.includes(i.fn))) score += 3;
+  if (done.has(i.fn)) score -= mainDup ? 1 : 4;
+  // polyarticulaires et charges libres en tête du groupe
+  if (!mine.length) score += (i.multi ? 2 : 0) + (i.stab === "libre" ? 1 : 0);
+  // objectif
+  if (goal === "force") { if (!mine.length && i.big) score += 3; if (!i.multi) score -= 1; }
+  if (goal === "muscle" && mine.length && !mine.some(x => x.profile === i.profile)) { score += 1.5; why.push("profile"); }
+  if (goal === "seche") { if (i.multi) score += 1; if (i.stab === "cable" || i.stab === "guide") score += 0.5; }
+  if (goal === "forme") { if (i.multi) score += 1; if (i.stab !== "libre") score += 0.5; }
+  // récupération : un muscle pas remis, un stabilisateur fatigué (bas du dos avant un rowing barre)
+  if (rec) {
+    if (readyOf(id, rec) < 0.5) { score -= 3; why.push("tired"); }
+    if (i.stabil.some(m => rec[m] && rec[m].ready < 0.5)) score -= 2;
+  }
+  // muscles en retard ces dernières semaines (balance.js)
+  if (i.agonist.some(m => low.includes(m))) { score += 1.5; why.push("low"); }
+  // zones sensibles : la variante qui les ménage
+  for (const z of zones) { const st = i.stress?.[z] || 0; if (st >= 2) { score -= 6; why.push(`zone:${z}`); } else if (st === 1) score -= 1.5; }
+  return { id, score, why };
+}
+
+// Choisit `count` exercices pour des groupes (planner.GROUPS) : pools = { groupe: [ids candidats, dans l'ordre de la
+// bibliothèque] } ; tour par tour, chaque groupe prend son meilleur candidat ; la variété ne départage que les égalités.
+// → { ids (dans l'ordre de la séance), why : { id: raisons } } ; « spare:zone:autre » : choisi pour ménager une zone
+export function chooseExercises(pools, { count, goal = "muscle", rec = null, low = [], zones = [], rand = Math.random } = {}) {
+  const keys = Object.keys(pools), picked = [], why = {};
+  const best = (g, zs) => pools[g].map((id, k) => {
+    const s = scoreExercise(id, { g, picked, goal, rec, low, zones: zs });
+    return s && { ...s, score: s.score - k * 0.01 + rand() * 0.004 }; // l'ordre de la bibliothèque, puis le hasard
+  }).filter(Boolean).sort((a, b) => b.score - a.score)[0];
+  for (let round = 0; picked.length < count && round < 8; round++) {
+    let any = false;
+    for (const g of keys) {
+      if (picked.length >= count) break;
+      const b = best(g, zones);
+      if (!b) continue;
+      const reasons = [...b.why];
+      if (zones.length) {
+        // la variante qui ménage la zone remplace sa jumelle plus risquée (même fonction)
+        const free = best(g, []), z = free && free.id !== b.id && exerciseInfo(free.id).fn === exerciseInfo(b.id).fn
+          && zones.find(z => (exerciseInfo(free.id)?.stress?.[z] || 0) >= 2);
+        if (z) reasons.push(`spare:${z}:${free.id}`);
+      }
+      picked.push(b.id); why[b.id] = reasons; any = true;
+    }
+    if (!any) break;
+  }
+  return { ids: orderExercises(picked), why };
+}
+
+// L'ordre de la séance : gros mouvements libres d'abord, puis les autres polyarticulaires, les isolations, le gainage et
+// les abdos à la fin (on n'épuise jamais un muscle qui aide avant le mouvement où il aide) ; le reste garde son ordre
+export function orderExercises(ids) {
+  const rank = id => {
+    const i = exerciseInfo(id);
+    if (!i?.strength) return 5;
+    if (i.g === "abdos") return 4;
+    return i.big ? 0 : i.multi ? 1 : i.iso ? 3 : 2;
+  };
+  return ids.map((id, k) => [id, rank(id), k]).sort((a, b) => a[1] - b[1] || a[2] - b[2]).map(x => x[0]);
+}
+
+// Pourquoi cet exercice, en une phrase : « Développé incliné : vise le haut des pecs, que le couché touche peu. »
+export function roleSentence(id) {
+  const i = exerciseInfo(id);
+  if (!i?.strength) return "";
+  if (i.note) return i.note;
+  const part = partOf(i.muscle, i.part);
+  return part ? `vise ${part.plain} (${part.name.toLowerCase()})` : "";
+}
+// Ce qu'un remplaçant garde : « mêmes pectoraux »
+export function keepsText(id, other) {
+  const a = exerciseInfo(id), b = other ? exerciseInfo(other) : null;
+  const m = a?.agonist.find(x => !b || b.agonist.includes(x)) || a?.muscle;
+  const plain = MUSCLE_INFO[m]?.plain || "";
+  return plain.replace(/^les /, "mêmes ").replace(/^(le |la |l')/, "même ");
+}
+// Comment un remplaçant ménage une zone, d'après sa mécanique comparée à celle de l'autre
+export function spareHow(id, other, zone) {
+  const a = exerciseInfo(id), b = exerciseInfo(other) || {}, where = ZONE_NAMES[zone] || "l'articulation";
+  if (a.stab === "guide" && b.stab !== "guide") return `trajectoire guidée qui ménage ${where}`;
+  if (a.grip === "neutral" && b.grip !== "neutral") return `prise neutre qui ménage ${where}`;
+  if (!a.multi && b.multi) return `isolation : ${where} travaille moins`;
+  if (a.plane !== b.plane) return `autre plan, moins de contrainte sur ${where}`;
+  if (a.stab === "cable" && b.stab === "libre") return `tension douce, moins de contrainte sur ${where}`;
+  return `moins de contrainte sur ${where}`;
+}
+export function whyPick(id, why = []) {
+  const name = EXERCISES[id]?.name || id, role = roleSentence(id);
+  const spare = why.find(r => r.startsWith("spare:"));
+  if (spare) {
+    const [, z, other] = spare.split(":");
+    return `${ZONE_LABELS[z]} sensible : ${name} plutôt que ${EXERCISES[other]?.name || other}, ${keepsText(id, other)}, ${spareHow(id, other, z)}.`;
+  }
+  if (why.includes("low")) return `${name} : ${role}, un muscle en retard ces dernières semaines.`;
+  return role ? `${name} : ${role}.` : "";
+}
+
 /* ---------- Pour l'affichage : textes prêts ---------- */
 export const planeName = k => PLANES[k]?.name || "";
 // L'action d'une articulation en mots : « flexion du coude », « rétraction des omoplates »
