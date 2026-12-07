@@ -4,8 +4,9 @@ import { isEn, tr } from "./i18n.js";
 import { demoBtn } from "./demo.js";
 import { defaultItem, exerciseForm } from "./create.js";
 import { shareProgram } from "./social.js";
-import { state, save, allPrograms, tombstone, getProgram } from "./store.js";
-import { adaptToGoal, estimateMinutes, todaysMission, isWorkout, warmupFor } from "./planner.js";
+import { state, save, allPrograms, tombstone } from "./store.js";
+import { adaptToGoal, estimateMinutes, todaysMission, isWorkout, warmupFor, warmupProgram } from "./planner.js";
+import { ZONE_NAMES } from "./kinesio.js";
 import { blockNote } from "./cycle-ui.js";
 import { readinessScore, readinessVerdict, progressionOf } from "./engine.js";
 import { strainNote } from "./recovery-ui.js";
@@ -248,7 +249,7 @@ function checkIn(sh, program, startLive) {
     ["energy", "Énergie", ["À plat", "Faible", "Moyenne", "Bonne", "Au top"], false],
     ["soreness", "Courbatures", ["Aucune", "Légères", "Moyennes", "Fortes", "Partout"], true],
   ];
-  const warm = isWorkout(program) && startLive.warmup ? getProgram(warmupFor(program)) : null;
+  const warm = isWorkout(program) && startLive.warmup ? warmupProgram(program) : null;
   sh.el.innerHTML = `<div class="grab"></div>
     <div class="ci stagger">
       <div class="ci-top"><button class="icon-btn plain" id="back" aria-label="Retour">${I.back}</button><span class="eyebrow ellipsis">Check-in · ${esc(program.name)}</span></div>
@@ -263,7 +264,7 @@ function checkIn(sh, program, startLive) {
     </div>
     <div class="sheet-foot"><button class="btn btn-primary btn-lg btn-block" id="ci-go">${I.play} C'est parti</button>
       ${warm ? `<button class="card tap ci-warm mt-s" id="ci-warm"><span class="bi">${I.flame}</span>
-        <span class="grow"><b>Échauffement d'abord</b><span class="xs muted">${esc(warm.name.replace("Échauffement ", "").replace(/^./, ch => ch.toUpperCase()))} · ~${estimateMinutes(warm)} min, puis ta séance</span></span>
+        <span class="grow"><b>Échauffement d'abord</b><span class="xs muted">${esc(warm.name.replace("Échauffement ", "").replace(/^./, ch => ch.toUpperCase()))} · ~${estimateMinutes(warm)} min${warm.zones?.length ? `, avec ${warm.zones.map(z => ZONE_NAMES[z]).join(" et ")} à préparer` : ""}, puis ta séance</span></span>
         <span class="chev">${I.chev}</span></button>` : ""}</div>`;
   let lastTone = "", lastTips = null;
   const upd = (changed) => {

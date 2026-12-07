@@ -3089,6 +3089,13 @@ button.link { color: var(--accent-ink); font-weight: 600; text-decoration: under
 .kin-mis li span { display: flex; flex-direction: column; gap: 1px; }
 .kin-mis em { font-style: normal; color: var(--muted); font-size: 13.5px; }
 .kin-hit { box-shadow: inset 0 0 0 2px var(--accent-ink); }
+/* En séance : zone de la gêne (un geste), suggestion du coach sur une séance perso, remplaçants classés */
+.pain-zones { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 0 8px; }
+.pain-zones[hidden] { display: none; }
+.kin-suggest { margin: var(--s-3) 0 0; padding: 12px 14px; border-radius: var(--r-md); background: var(--bg-2); border: 1px solid var(--line-2); }
+.kin-suggest .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.swap-alt .chip { min-height: 0; padding: 2px 8px; font-size: 12px; vertical-align: 1px; margin-left: 4px; }
+.swap-alt .xs { line-height: 1.45; margin-top: 2px; }
 .manual-card .bi { background: linear-gradient(160deg, var(--blue), #2a52c9); color: #fff; box-shadow: var(--e-accent); }
 .rec-leg { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 14px; font-size: 12.5px; color: var(--muted); }
 .rec-leg span { display: inline-flex; align-items: center; gap: 6px; }

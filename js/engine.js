@@ -6,7 +6,8 @@ import { warmupSets, warmupText } from "./warmup.js";
 import { state, e1rm, lastPerformance, exerciseHistory } from "./store.js";
 import { recovery, exerciseReady, programStrain } from "./recovery.js";
 import { goalFix } from "./goals.js";
-import { BLOCKED_TIP } from "./kinesio.js";
+import { BLOCKED_TIP, likelyZone, spareAlternative, stabilizerSwap, guidedVariant, zoneMemory, EQUIP_ALLOWED, exerciseInfo, ZONE_LABELS } from "./kinesio.js";
+import { addMemory } from "./memory.js";
 
 const round = (v, step) => Math.max(0, Math.round(v / step) * step);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -101,7 +102,7 @@ function makeItem(item, verdict, isMain, rec, goals = true) {
   const plateau = meta.type === "load" && stalled(item.id);
   return {
     id: item.id, name: meta.name, muscle: meta.muscle, type: meta.type, step: meta.step, cues: meta.cues,
-    sets, reps: item.reps, rpe: item.rpe, rest: item.rest, ss: item.ss || null, plateau, sore,
+    sets, reps: item.reps, rpe: item.rpe, rest: item.rest, ss: item.ss || null, plateau, sore, whyBio: item.whyBio || null,
     // pourquoi cette charge (affiché en séance) : plateau et muscle pas remis passent avant la progression
     move: plateau ? "down" : t.move, harder: t.harder || null,
     why: plateau ? "3 séances sans progrès : −10 % pour mieux repartir." : sore ? "Muscles pas encore remis : une série de moins et la charge un peu allégée." : t.why,
@@ -176,6 +177,35 @@ export class Session {
     this.goals = !program.simple && !["mobility", "stretch", "care"].includes(program.cat);
     this.plan = program.exercises.map((item, i) => makeItem(item, this.verdict, i < 2, this.recovery, this.goals));
     this.idx = 0;
+    this.adapt();
+  }
+
+  // La séance du jour, adaptée avant de commencer (js/kinesio.js) : un muscle qui aide pas remis (le bas du dos avant un
+  // rowing barre) → la variante où il n'a plus ce rôle ; forme basse → les exercices secondaires en version guidée et
+  // stable (les gros mouvements restent, plus légers). Programmes de l'app seulement : une séance perso n'est jamais
+  // réécrite (le coach propose, un bouton remplace) ; jamais les programmes célèbres ni les charges imposées.
+  adapt() {
+    const p = this.program;
+    if (p.simple || p.free || p.classic || ["mobility", "stretch", "care", "cardio"].includes(p.cat)) return;
+    const custom = p.cat === "custom" || /^c\d/.test(String(p.id || ""));
+    const allowed = EQUIP_ALLOWED[state.profile?.equipment] ?? null, low = this.verdict.factor < 0.9 && !this.verdict.deload;
+    this.plan.forEach((e, i) => {
+      if (e.scheme || e.fixedLoad || e.ramp) return;
+      const exclude = this.plan.map(x => x.id);
+      const sw = stabilizerSwap(e.id, this.recovery, { allowed, exclude }) || (low && i >= 2 ? guidedVariant(e.id, { allowed, exclude }) : null);
+      if (!sw) return;
+      // séance perso : une suggestion, affichée quand on arrive à l'exercice (Remplacer / Garder le mien)
+      if (custom) { e.suggest = { id: sw.id, why: sw.why }; return; }
+      this.plan[i] = { ...this.fresh(sw.id, e, sw.why, this.verdict.factor), adapted: true };
+    });
+  }
+  // Un exercice qui en remplace un autre : mêmes séries (moins celles déjà faites), reps, repos ; charge de son
+  // historique, sinon prudente (la moitié de l'exercice remplacé) ; la forme du jour s'applique à la charge
+  fresh(altId, ref, why, factor = 1) {
+    const meta = EXERCISES[altId];
+    const weight = meta.type === "load" ? (ref.type === "load" ? Math.round((ref.weight || 0) * 0.5) : 10) : 0;
+    return makeItem({ id: altId, sets: Math.max(1, ref.sets - (ref.done?.length || 0)), reps: ref.reps, rpe: ref.rpe, rest: ref.rest, weight, whyBio: why || null },
+      { factor, setDelta: 0 }, false, this.recovery);
   }
 
   get current() { return this.plan[this.idx]; }
@@ -229,6 +259,7 @@ export class Session {
     if (ssMates.length) warm += ` Superset avec ${ssMates.join(" et ")} : enchaîne sans repos.`;
     if (ex.plateau) warm += " Ça stagne depuis 3 séances : on recule de 10 % pour mieux repartir.";
     if (ex.sore) warm += " Muscles pas encore remis : une série de moins et charge un peu allégée.";
+    if (ex.adapted && ex.whyBio) warm += ` ${ex.whyBio}`;
     return this.push({ kind: "info", title: ex.name, text: `${ex.sets} série${ex.sets > 1 ? "s" : ""} · objectif ${fmtTarget(ex)}. ${cue}${warm}`,
       say: `${ex.name}. ${ex.sets} série${ex.sets > 1 ? "s" : ""}. Objectif : ${target}. ${cue}${warm}` });
   }
@@ -263,16 +294,8 @@ export class Session {
     this.fatigue = clamp(this.fatigue + 1.5 + Math.max(0, over) * 5 + (reps < min ? 6 : 0) - (over <= -2 ? 1.5 : 0), 0, 100);
     let rest = ex.rest + clamp(Math.round(over * 20), -30, 75);
 
-    // Douleur : arrêt immédiat.
-    if (pain) {
-      const alt = (EXERCISES[ex.id].alts || [])[0];
-      ex.status = "skipped";
-      (this.flags.pain ||= []).push(ex.id); // pour les conseils d'après-séance
-      events.push(this.push({ kind: "warn", mood: "alert", title: "Stop, on arrête", text: `Douleur signalée : on arrête ${ex.name}.${alt ? ` Tu peux le remplacer par ${EXERCISES[alt].name}.` : ""} Ne force jamais sur une douleur.`,
-        say: `Stop. On arrête ${ex.name}. Ne force jamais sur une douleur.`, swap: alt || null }));
-      this.advance(events);
-      return { events, rest: Math.min(rest, 90) };
-    }
+    // Douleur : arrêt immédiat (la zone touchée, sinon l'articulation la plus chargée de l'exercice)
+    if (pain) return this.painStop(typeof pain === "string" ? pain : likelyZone(ex.id), events, rest);
 
     if (ex.ramp) this.rampNext(ex, reps, w, events);
     else if (ex.scheme) this.schemeNext(ex, reps, w, events);
@@ -313,8 +336,12 @@ export class Session {
     if (this.fatigue >= 65 && !this.flags.cut) {
       this.flags.cut = true;
       let cut = 0;
-      this.plan.forEach((e, i) => { if (i !== this.idx && e.status === "todo" && !e.scheme && e.sets > 1 && e.done.length < e.sets - 1) { e.sets--; cut++; } });
-      if (cut) events.push(this.push({ kind: "warn", mood: "alert", title: "J'allège la fin", text: `Fatigue élevée (${Math.round(this.fatigue)} %). Je retire une série sur ${cut} exercice(s) restant(s).`,
+      // d'abord les exercices dont la fonction est déjà travaillée plus tôt dans la séance (le premier garde ses séries)
+      const fnOf = id => { const k = exerciseInfo(id); return k?.strength ? `${k.g}|${k.fn}` : null; };
+      const todo = this.plan.filter((e, i) => i !== this.idx && e.status === "todo" && !e.scheme && e.sets > 1 && e.done.length < e.sets - 1);
+      const covered = todo.filter(e => fnOf(e.id) && this.plan.slice(0, this.plan.indexOf(e)).some(x => fnOf(x.id) === fnOf(e.id)));
+      (covered.length ? covered : todo).forEach(e => { e.sets--; cut++; });
+      if (cut) events.push(this.push({ kind: "warn", mood: "alert", title: "J'allège la fin", text: `Fatigue élevée (${Math.round(this.fatigue)} %). Je retire une série sur ${cut} exercice(s) restant(s)${covered.length ? ", là où la fonction est déjà travaillée" : ""}.`,
         say: "Fatigue élevée. J'allège la fin de séance pour protéger ta récupération." }));
     }
     if (this.fatigue >= 90 && !this.flags.stop) {
@@ -346,6 +373,28 @@ export class Session {
       rest = Math.max(rest, Math.min(90, ex.rest));
     }
     return { events, rest };
+  }
+
+  // Gêne ou douleur sur l'exercice en cours : on arrête, on retient la zone (le coach la ménagera ensuite ; effaçable dans
+  // « Ce que le coach sait de toi »), et on propose un remplaçant qui garde le muscle et la fonction mais épargne la zone ;
+  // si rien n'est sûr, on laisse ce muscle aujourd'hui. Pas de diagnostic.
+  painStop(zone, events = [], rest = 60) {
+    const ex = this.current;
+    if (!ex) return { events, rest: 0 };
+    ex.status = "skipped";
+    (this.flags.pain ||= []).push(ex.id); // pour les conseils d'après-séance
+    if (zone) addMemory(state, zoneMemory(zone, ex.name), "pain");
+    const allowed = EQUIP_ALLOWED[state.profile?.equipment] ?? null;
+    const alt = zone && !ex.scheme ? spareAlternative(ex.id, zone, { allowed, exclude: this.plan.map(e => e.id) }) : null;
+    const where = zone ? ` (${ZONE_LABELS[zone].toLowerCase()})` : "";
+    // l'exercice suivant d'abord dans le journal : le message d'arrêt (et son remplaçant) reste celui affiché
+    const next = [];
+    this.advance(next);
+    events.push(this.push({ kind: "warn", mood: "alert", title: "Stop, on arrête",
+      text: `Douleur signalée${where} : on arrête ${ex.name}. ${alt ? alt.why : "Rien de sûr pour ce muscle aujourd'hui : on le laisse et on passe à la suite."} Ne force jamais sur une douleur ; si ça dure, parles-en à un professionnel.`,
+      say: `Stop. On arrête ${ex.name}. ${alt ? `Remplaçant possible : ${EXERCISES[alt.id].name}.` : "On laisse ce muscle aujourd'hui."} Ne force jamais sur une douleur.`,
+      swap: alt?.id || null, swapWhy: alt?.why || null }), ...next);
+    return { events, rest: Math.min(rest, 90) };
   }
 
   // Programme célèbre : la série suivante est celle du programme ; la série au maximum est commentée
@@ -433,12 +482,12 @@ export class Session {
     return events;
   }
 
-  swap(altId) {
+  swap(altId, why = null) {
     const ex = this.current;
     if (!ex || !EXERCISES[altId]) return null;
     const meta = EXERCISES[altId];
     const item = { id: altId, sets: ex.sets - ex.done.length || 1, reps: ex.reps, rpe: ex.rpe, rest: ex.rest,
-      weight: meta.type === "load" ? (ex.type === "load" ? Math.round(ex.weight * 0.5) : 10) : 0 };
+      weight: meta.type === "load" ? (ex.type === "load" ? Math.round(ex.weight * 0.5) : 10) : 0, whyBio: why };
     const fresh = makeItem(item, { factor: 1, setDelta: 0 }, true, this.recovery);
     if (ex.done.length) {
       ex.status = "done"; ex.sets = ex.done.length;
@@ -450,11 +499,19 @@ export class Session {
     return this.push({ kind: "info", title: "Remplacement", text: `On passe sur ${meta.name}.`, say: `On remplace par ${meta.name}.` });
   }
 
+  // Remplace un exercice pas encore commencé (suggestion du coach acceptée sur une séance perso)
+  replaceAt(i, altId, why = null) {
+    const e = this.plan[i];
+    if (!e || e.done.length || !EXERCISES[altId]) return false;
+    this.plan[i] = { ...this.fresh(altId, e, why, this.verdict.factor), adapted: true };
+    return true;
+  }
+
   // Ajoute une alternative juste après l'exercice courant (après une douleur, par exemple).
-  insertAlt(altId) {
+  insertAlt(altId, why = null) {
     const meta = EXERCISES[altId];
-    const ref = this.plan.find(e => e.status === "skipped") || this.plan[0];
-    const item = { id: altId, sets: 3, reps: ref.reps, rpe: ref.rpe, rest: ref.rest, weight: meta.type === "load" ? 10 : 0 };
+    const ref = this.plan.find(e => e.id === this.flags.pain?.at(-1)) || this.plan.find(e => e.status === "skipped") || this.plan[0];
+    const item = { id: altId, sets: 3, reps: ref.reps, rpe: ref.rpe, rest: ref.rest, weight: meta.type === "load" ? 10 : 0, whyBio: why };
     const pos = Math.min(this.idx, this.plan.length);
     this.plan.splice(pos, 0, makeItem(item, { factor: 1, setDelta: 0 }, true, this.recovery));
     this.idx = pos;

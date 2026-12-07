@@ -175,7 +175,7 @@ export const MUSCLE_INFO = {
     insertion: "Vertèbres, côtes et base du crâne : des colonnes le long de la colonne vertébrale.",
     functions: ["Redressent le dos (extension du tronc).", "Surtout stabilisateurs en musculation : ils gardent le dos plat sous la charge."],
     parts: [
-      { k: "ext", name: "Érecteurs du rachis", plain: "les deux colonnes de chaque côté de la colonne", from: "du bassin jusqu'à la nuque", action: "redressent le buste", best: ["back_ext", "superman"] },
+      { k: "ext", name: "Érecteurs du rachis", plain: "les muscles qui longent la colonne", from: "du bassin jusqu'à la nuque", action: "redressent le buste", best: ["back_ext", "superman"] },
       { k: "hold", name: "Gainage du dos", plain: "tenir le dos plat", from: "les mêmes, en isométrie", action: "empêchent le dos de s'arrondir sous la barre", best: ["bird_dog", "deadlift"] },
     ],
     stretch: "Étirés dos rond, genoux vers la poitrine.",
@@ -358,9 +358,9 @@ const X = {
   row: { part: "thick", big: true, note: "l'épaisseur du dos, buste penché : le bas du dos tient la posture" },
   tbar_row: { part: "thick", stress: { back: 2, elbow: 1 } },
   cable_row: { part: "thick", stress: { back: 1, elbow: 1 }, note: "l'épaisseur du dos, assis : le bas du dos travaille moins qu'au rowing barre" },
-  machine_row: { part: "thick", profile: "short", stress: { elbow: 1 }, note: "poitrine appuyée : le dos tire, les lombaires se reposent" },
+  machine_row: { part: "thick", profile: "short", stress: { elbow: 1 }, nostab: ["lowerback"], note: "poitrine appuyée : le dos tire, les lombaires se reposent" },
   db_row: { part: "thick", stress: { back: 1, elbow: 1 }, note: "un bras à la fois, appuyé sur le banc : grande amplitude" },
-  chest_row: { part: "thick", grip: "neutral", stress: { elbow: 1 }, note: "buste appuyé : le dos tire sans que les lombaires tiennent la posture" },
+  chest_row: { part: "thick", grip: "neutral", stress: { elbow: 1 }, nostab: ["lowerback"], note: "buste appuyé : le dos tire sans que les lombaires tiennent la posture" },
   inverted_row: { part: "thick", stress: { elbow: 1 } }, band_row: { part: "thick", stress: { elbow: 1 } },
   back_ext: { g: "dos", fn: "lumbar", part: "ext", multi: false, stress: { back: 1 } },
   superman: { g: "dos", fn: "lumbar", part: "ext", multi: false, iso: true, stress: { back: 1 } },
@@ -442,7 +442,7 @@ export function exerciseInfo(id) {
   const muscle = R.agonist.find(m => (PART_MUSCLE[x.part] || []).includes(m)) || (PART_MUSCLE[x.part] || [])[0] || R.agonist[0] || null;
   const info = {
     id, strength: true, pattern: pat, g, fn: x.fn || FN_OF[pat], part: x.part || null, muscle,
-    agonist: R.agonist, synergist: R.synergist, stabil: R.stabil, antagonist: R.antagonist, how: R.how,
+    agonist: R.agonist, synergist: R.synergist.filter(m => !(x.nostab || []).includes(m)), stabil: R.stabil.filter(m => !(x.nostab || []).includes(m)), antagonist: R.antagonist, how: R.how,
     joints: x.joints || P.joints, plane: x.plane || P.plane, multi, iso: !!(x.iso ?? P.iso),
     profile: x.profile || P.profile, stab: stabOf(ex.equip), equip: ex.equip, grip: x.grip || null,
     stress: x.stress || P.stress, big: !!x.big || (multi && stabOf(ex.equip) === "libre" && ex.type === "load"),
@@ -531,7 +531,8 @@ export function sensitiveZones(st = state) {
   return ZONE_KEYS.filter(z => texts.some(t => ZONE_RE[z].test(t)));
 }
 // Phrase retenue par le coach après une gêne en séance (retrouvée par sensitiveZones, effaçable dans les réglages)
-export const zoneMemory = (zone, exName) => `Gêne ${{ shoulder: "à l'épaule", elbow: "au coude", wrist: "au poignet", back: "au dos", knee: "au genou", ankle: "à la cheville", neck: "à la nuque" }[zone]} signalée en séance${exName ? ` (${exName})` : ""}`;
+export const ZONE_AT = { shoulder: "à l'épaule", elbow: "au coude", wrist: "au poignet", back: "au dos", knee: "au genou", ankle: "à la cheville", neck: "à la nuque" };
+export const zoneMemory = (zone, exName) => `Gêne ${ZONE_AT[zone]} signalée en séance${exName ? ` (${exName})` : ""}`;
 // Zone la plus probable d'une gêne sur un exercice : son articulation la plus chargée
 export function likelyZone(id) {
   const s = exerciseInfo(id)?.stress || {};
@@ -764,6 +765,93 @@ export function intensityCheck(weight, best, reps) {
     text: `${String(weight).replace(".", ",")} kg ≈ ${pct} % de ton 1RM estimé (${Math.round(best)} kg) : zone ${INTENSITY[zone]?.name.toLowerCase() || "légère"}${reps ? (ok ? `, cohérent avec ${reps} reps` : `, lourd pour ${reps} reps : ton ressenti décidera`) : ""}.`,
     want };
 }
+
+/* ---------- En séance : remplacer, ménager, alléger (engine.js, live.js) ---------- */
+// Matériel utilisable selon le profil (salle : tout)
+export const EQUIP_ALLOWED = { gym: null, db: ["db", "bw", "band", "kb"], home: ["bw", "band"] };
+const STAB_NAME = { libre: "libre", cable: "à la poulie", guide: "guidé", corps: "au poids du corps" };
+const stabName = id => (EXERCISES[id]?.equip === "band" ? "à l'élastique" : STAB_NAME[exerciseInfo(id).stab]);
+// Le plan du mouvement en mots simples
+export const PLANE_PLAIN = { sagittal: "mouvement d'avant en arrière", frontal: "mouvement sur le côté", transversal: "mouvement à l'horizontale" };
+// Ce qu'un remplaçant garde de l'exercice d'origine, et ce qu'il change
+export function keepsLine(id, from) {
+  const a = exerciseInfo(id), b = exerciseInfo(from);
+  if (!a?.strength || !b?.strength) return "";
+  const out = [];
+  if (a.part && a.part === b.part && a.muscle === b.muscle) out.push(partOf(a.muscle, a.part)?.plain || "");
+  else out.push(keepsText(id, from));
+  if (a.fn === b.fn) out.push("même fonction");
+  return out.filter(Boolean).join(", ");
+}
+export function changesText(id, from) {
+  const a = exerciseInfo(id), b = exerciseInfo(from);
+  if (!a?.strength || !b?.strength) return "";
+  const out = [];
+  if (a.stab !== b.stab || stabName(id) !== stabName(from)) out.push(stabName(id));
+  if (a.grip === "neutral" && b.grip !== "neutral") out.push("prise neutre");
+  if (a.multi !== b.multi) out.push(a.multi ? "plusieurs articulations" : "une seule articulation");
+  if (a.part !== b.part && partOf(a.muscle, a.part)) out.push(`vise ${partOf(a.muscle, a.part).plain}`);
+  if (a.profile !== b.profile) out.push(PROFILES[a.profile].name.toLowerCase());
+  if (a.plane !== b.plane) out.push(PLANE_PLAIN[a.plane]);
+  return out.join(", ");
+}
+// Une phrase pour la feuille de remplacement : ce que l'alternative garde, et ce qu'elle change
+export function swapWhy(id, from) {
+  const keeps = keepsLine(id, from), changes = changesText(id, from);
+  return keeps ? `Remplace ${EXERCISES[from]?.name || ""} : ${keeps}${changes ? ` ; ${changes}` : ""}.` : "";
+}
+// Alternatives d'un exercice, classées : même fonction et même portion (3) > même pattern (2) > même muscle (1) ; sans
+// celles déjà dans la séance ; avec une zone à ménager, seulement celles qui la chargent moins
+export function rankAlternatives(id, { exclude = [], allowed = null, zone = null } = {}) {
+  const a = exerciseInfo(id);
+  if (!a?.strength) return [];
+  const out = [];
+  for (const k of Object.keys(EXERCISES)) {
+    if (k === id || exclude.includes(k) || !isStrength(k) || (allowed && !allowed.includes(EXERCISES[k].equip))) continue;
+    const b = exerciseInfo(k);
+    const tier = b.fn === a.fn && b.part === a.part && b.muscle === a.muscle ? 3 : b.pattern === a.pattern && b.agonist.some(m => a.agonist.includes(m)) ? 2 : b.muscle === a.muscle ? 1 : 0;
+    if (!tier) continue;
+    let score = tier * 10;
+    if (zone) {
+      const sa = a.stress?.[zone] || 0, sb = b.stress?.[zone] || 0;
+      if (sb >= 2 || sb > sa || (sb === sa && sa > 0 && b.stab === a.stab && b.grip === a.grip)) continue;
+      score += (sa - sb) * 3 + (b.stab === "guide" ? 1.5 : b.stab === "cable" ? 1 : 0) + (b.grip === "neutral" ? 1 : 0);
+    }
+    out.push({ id: k, tier, keeps: keepsLine(k, id), changes: changesText(k, id), score });
+  }
+  return out.sort((x, y) => y.score - x.score);
+}
+// Le remplaçant après une gêne : garde l'agoniste (et la fonction si possible), épargne la zone ; null si rien n'est sûr
+export function spareAlternative(id, zone, opts = {}) {
+  const r = rankAlternatives(id, { ...opts, zone })[0];
+  if (!r) return null;
+  return { id: r.id, why: `Gêne ${ZONE_AT[zone] || ""} : ${EXERCISES[r.id].name}, ${keepsText(r.id, id)}, ${spareHow(r.id, id, zone)}.` };
+}
+// Un muscle qui aide (stabilisateur, synergiste) pas remis : la variante où il n'a plus ce rôle
+const TIRED = { lowerback: ["Bas du dos pas remis", "le dos n'a plus à tenir ta posture"], abs: ["Abdos pas remis", "plus besoin de gainer debout"],
+  forearms: ["Avant-bras pas remis", "la poigne se repose"], delts: ["Épaules pas remises", "sans les solliciter"], glutes: ["Fessiers pas remis", "sans les solliciter"],
+  hams: ["Ischios pas remis", "sans les solliciter"], traps: ["Trapèzes pas remis", "sans les solliciter"], biceps: ["Biceps pas remis", "sans les solliciter"], triceps: ["Triceps pas remis", "sans les solliciter"] };
+export function stabilizerSwap(id, rec, { allowed = null, exclude = [] } = {}) {
+  const a = exerciseInfo(id);
+  if (!a?.strength || !rec) return null;
+  const m = [...a.stabil, ...a.synergist].find(x => !a.agonist.includes(x) && rec[x] && rec[x].ready < 0.5 && TIRED[x]);
+  if (!m) return null;
+  const alt = rankAlternatives(id, { exclude, allowed }).find(x => {
+    const b = exerciseInfo(x.id);
+    return x.tier === 3 && ![...b.stabil, ...b.synergist, ...b.agonist].includes(m) && readyOf(x.id, rec) >= 0.5;
+  });
+  return alt ? { id: alt.id, muscle: m, why: `${TIRED[m][0]} : ${EXERCISES[alt.id].name}, ${TIRED[m][1]}.` } : null;
+}
+// Forme du jour basse : la variante guidée et stable d'un exercice secondaire (mêmes muscles, moins d'équilibre)
+export function guidedVariant(id, { allowed = null, exclude = [] } = {}) {
+  const a = exerciseInfo(id);
+  if (!a?.strength || a.stab !== "libre") return null;
+  const alt = rankAlternatives(id, { exclude, allowed }).find(x => x.tier === 3 && ["guide", "cable"].includes(exerciseInfo(x.id).stab));
+  return alt ? { id: alt.id, why: `Forme basse : ${EXERCISES[alt.id].name}, ${keepsText(alt.id, id)}, trajectoire ${exerciseInfo(alt.id).stab === "guide" ? "guidée" : stabName(alt.id)} et stable.` } : null;
+}
+// Mobilité à ajouter à l'échauffement pour une zone sensible
+export const ZONE_WARMUP = { shoulder: ["band_ext_rot", "wall_slide"], back: ["cat_cow", "bird_dog"], knee: ["tke", "ankle_rock"], wrist: ["wrist_circles"],
+  elbow: ["forearm_stretch"], neck: ["chin_tuck"], ankle: ["ankle_rock"] };
 
 /* ---------- Pour l'affichage : textes prêts ---------- */
 export const planeName = k => PLANES[k]?.name || "";

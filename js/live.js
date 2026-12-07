@@ -9,7 +9,8 @@ import { nativeRestLive, nativeWidget, isNative, nativeHeartRate, nativeSaveWork
 import { workoutKind, activeKcal, coveredBy } from "./workoutlog.js";
 import { liveHr, hrStats } from "./heart.js";
 import { widgetData } from "./widgetdata.js";
-import { cycleInfo, isWorkout, todaysMission, adaptOf } from "./planner.js";
+import { cycleInfo, isWorkout, todaysMission, adaptOf, warmupProgram } from "./planner.js";
+import { ZONE_KEYS, ZONE_LABELS, likelyZone, rankAlternatives, swapWhy, EQUIP_ALLOWED } from "./kinesio.js";
 import { pickExercises, tipsHtml } from "./train.js";
 import { restTip, quickAnswer, expressPlan, postTips } from "./advice.js";
 import { defaultItem } from "./create.js";
@@ -168,7 +169,7 @@ async function warGo() {
   render();
 }
 export function startWithWarmup(warmupId, program, readiness, exit) {
-  startLive(getProgram(warmupId), readiness, exit);
+  startLive(warmupProgram(program, warmupId) || getProgram(warmupId), readiness, exit);
   chain = { program, readiness };
 }
 
@@ -191,7 +192,7 @@ export function startLive(program, readiness, exit) {
   // coach taquin : une pique sur le bilan de forme (nuit pourrie, courbatures, grosse énergie)
   const ck = banterOn() && readiness ? quipOf(checkinSituation(readiness)) : "";
   if (ck) setTimeout(() => { if (S) mascot.say(ck, { mood: "happy", raw: true }); }, 3400);
-  else setTimeout(() => mascot.say("Séance libre : ajoute ton premier exercice !", { mood: "happy" }), 900);
+  else if (!S.current) setTimeout(() => mascot.say("Séance libre : ajoute ton premier exercice !", { mood: "happy" }), 900);
   speak(`${S.verdict.text} ${rest?.say || ""} ${intro?.say || ""}`, { interrupt: true });
   if (aiReady() && S.current) {
     aiBrief(S).then(txt => {
@@ -287,7 +288,7 @@ async function heartAfter(sum) {
 function resetInputs() {
   const ex = S?.current;
   if (!ex) return;
-  ui = { weight: ex.weight, reps: ex.goal, rpe: Math.round(ex.rpe), pain: false };
+  ui = { weight: ex.weight, reps: ex.goal, rpe: Math.round(ex.rpe), pain: false, painZone: null };
 }
 
 const unit = ex => (ex.type === "time" ? "s" : "");
@@ -368,6 +369,8 @@ function render() {
     </div>
     <div class="ex-chips"><span class="chip red">${I.flame}Objectif ${target(ex)}</span>${simple ? "" : `<span class="chip">Ressenti ${ex.rpe}</span>`}${ex.plateau ? `<span class="chip amber">Relance plateau</span>` : ""}</div>
     ${showCues ? `<div class="cues"><ul class="grow">${ex.cues.map(c => `<li>${esc(c)}</li>`).join("")}</ul></div>` : ""}
+    ${ex.suggest && !ex.done.length && EXERCISES[ex.suggest.id] ? `<div class="kin-suggest"><p class="small"><b>Suggestion du coach.</b> ${esc(ex.suggest.why)}</p>
+      <div class="acts"><button class="btn btn-primary btn-sm" id="sg-yes">${I.swap} Remplacer</button><button class="btn btn-soft btn-sm" id="sg-no">Garder le mien</button></div></div>` : ""}
     <p class="ex-last">${I.clock}<span>${last ? `Dernière fois : <b>${last.map(s => fmtSet(s, ex)).join(" · ")}</b>` : "Première fois : je calibre dès la première série."}</span></p>
     ${!simple && last && ex.why && !ex.done.length ? `<p class="ex-why mv-${ex.move || "same"}"><i aria-hidden="true">${ex.move === "up" ? "↑" : ex.move === "down" ? "↓" : "→"}</i><span>${esc(ex.why)}</span></p>` : ""}
     ${note ? `<button class="note-line" id="note-show">${I.edit}<span>${esc(note)}</span></button>` : ""}
@@ -416,9 +419,13 @@ function editor(ex, simple) {
     ${EXERCISES[ex.id]?.equip === "bar" && ex.type === "load" ? `<button class="plates" id="plates">${platesText(ui.weight)}</button>` : ""}
     ${simple ? "" : `<div class="rpe-lab"><span>Ressenti</span><span class="dim" id="rpe-hint">${rpeHint(ui.rpe)}</span></div>
     <div class="rpe" role="radiogroup" aria-label="Ressenti">${RPE.map(([v, l]) => `<button data-rpe="${v}" role="radio" aria-checked="${ui.rpe === v}" class="${ui.rpe === v ? "on" : ""}">${v}<small>${l}</small></button>`).join("")}</div>
-    <label class="toggle pain"><div><b>Douleur articulaire</b><span class="xs dim">Le coach adapte la suite</span></div><input type="checkbox" id="pain" ${ui.pain ? "checked" : ""}/></label>`}
+    <label class="toggle pain"><div><b>Douleur articulaire</b><span class="xs dim">Le coach arrête et ménage la zone</span></div><input type="checkbox" id="pain" ${ui.pain ? "checked" : ""}/></label>
+    <div class="pain-zones" id="pain-zones" role="radiogroup" aria-label="Où as-tu mal ?" ${ui.pain ? "" : "hidden"}>${zoneChips(ui.painZone)}</div>`}
   </div>`;
 }
+
+// Les zones d'une gêne (une touche), la plus probable pour l'exercice présélectionnée
+const zoneChips = sel => ZONE_KEYS.map(z => `<button class="chip ${z === sel ? "red" : ""}" data-zone="${z}" role="radio" aria-checked="${z === sel}">${ZONE_LABELS[z]}</button>`).join("");
 
 function platesText(w) {
   const p = plates(w);
@@ -554,7 +561,13 @@ function bind(ex) {
     const h = $("#rpe-hint"); if (h) h.textContent = rpeHint(ui.rpe);
     vibrate(8);
   });
-  $("#pain")?.addEventListener("change", e => (ui.pain = e.target.checked));
+  const paintZones = () => { const box = $("#pain-zones"); if (!box) return; box.hidden = !ui.pain; box.innerHTML = zoneChips(ui.painZone); bindZones(); };
+  const bindZones = () => $$("#pain-zones [data-zone]").forEach(b => b.onclick = () => { ui.painZone = b.dataset.zone; vibrate(8); paintZones(); });
+  $("#pain")?.addEventListener("change", e => { ui.pain = e.target.checked; if (ui.pain && !ui.painZone) ui.painZone = likelyZone(ex.id); paintZones(); });
+  bindZones();
+  // séance perso : le coach suggère, tu choisis (Remplacer / Garder le mien)
+  $("#sg-yes")?.addEventListener("click", () => { const sg = ex.suggest; if (sg && S.replaceAt(S.idx, sg.id, sg.why)) { resetInputs(); render(); const intro = S.intro(); speak(intro.say, { interrupt: true }); } });
+  $("#sg-no")?.addEventListener("click", () => { ex.suggest = null; render(); });
   $("#add-set").onclick = () => { S.addSet(); render(); toast("Série ajoutée"); };
   $("#add-ex").onclick = addExercise;
   const noteSheet = () => {
@@ -570,7 +583,7 @@ function bind(ex) {
   $("#swap").onclick = openSwap;
   $("#ask").onclick = () => askCoach();
   $("#undo")?.addEventListener("click", () => { endRest(false); if (S.undo()) { resetInputs(); const ex2 = S.current; const d = ex2.done.length; render(); toast(`Série ${d + 1} annulée`); } });
-  $("#add-alt")?.addEventListener("click", () => { const id = S.log[0].swap; S.log[0].swap = null; S.insertAlt(id); resetInputs(); render(); const intro = S.intro(); speak(intro.say, { interrupt: true }); });
+  $("#add-alt")?.addEventListener("click", () => { const { swap: id, swapWhy: why } = S.log[0]; S.log[0].swap = null; S.insertAlt(id, why); resetInputs(); render(); const intro = S.intro(); speak(intro.say, { interrupt: true }); });
 }
 
 function announce(events) {
@@ -585,10 +598,12 @@ function logSet(e) {
   const ex = S.current;
   const btn = (e?.currentTarget || $("#log"))?.getBoundingClientRect() || { left: innerWidth / 2, top: innerHeight - 80, width: 0, height: 0 };
   const doneIdx = ex.done.length;
-  const lastSet = { exercice: ex.name, charge_kg: ex.type === "load" ? ui.weight : 0, reps: ui.reps, rpe: ui.rpe, douleur: ui.pain };
+  const lastSet = { exercice: ex.name, charge_kg: ex.type === "load" ? ui.weight : 0, reps: ui.reps, rpe: ui.rpe, douleur: ui.pain ? (ZONE_LABELS[ui.painZone] || true) : false };
+  const hurt = ui.pain ? ui.painZone || true : false;
   const prevW = ex.weight, before = S.progress, loggedRpe = S.program.simple ? 0 : ui.rpe;
   const song = songNow();
-  const { events, rest: restSec } = S.logSet({ reps: ui.reps, rpe: S.program.simple ? 6 : ui.rpe, pain: ui.pain, weight: ui.weight });
+  const { events, rest: restSec } = S.logSet({ reps: ui.reps, rpe: S.program.simple ? 6 : ui.rpe, pain: hurt, weight: ui.weight });
+  if (hurt) save(); // la zone retenue par le coach
   if (song >= 0 && ex.done[doneIdx]) ex.done[doneIdx].song = song;
   lastLogged = { w: ex.type === "load" ? ui.weight : 0, r: ui.reps };
   const pr = events.some(ev => ev.kind === "pr" && ev.title.startsWith("Nouveau"));
@@ -723,13 +738,21 @@ function endRest(announceNext) {
 }
 
 /* ---------- Menus ---------- */
+// Classées (js/kinesio.js) : même fonction et même portion > même mouvement > même muscle, sans celles déjà dans la
+// séance ni le matériel que tu n'as pas ; chacune dit ce qu'elle garde et ce qu'elle change
+const TIER = { 3: "Même fonction", 2: "Même mouvement", 1: "Même muscle" };
 function openSwap() {
   const ex = S.current;
-  const alts = [...new Set([...(EXERCISES[ex.id].alts || []), ...Object.keys(EXERCISES).filter(k => EXERCISES[k].muscle === ex.muscle && k !== ex.id)])];
+  const inSession = S.plan.map(e => e.id), allowed = EQUIP_ALLOWED[state.profile?.equipment] ?? null;
+  let ranked = rankAlternatives(ex.id, { exclude: inSession, allowed });
+  if (!ranked.length && allowed) ranked = rankAlternatives(ex.id, { exclude: inSession });
+  const alts = ranked.length ? ranked.slice(0, 12)
+    : [...new Set([...(EXERCISES[ex.id].alts || []), ...Object.keys(EXERCISES).filter(k => EXERCISES[k].muscle === ex.muscle && k !== ex.id)])].filter(k => !inSession.includes(k)).map(id => ({ id }));
   if (!alts.length) return toast("Pas d'alternative pour cet exercice.");
-  const sh = sheet(`<h2 class="h2">Remplacer ${esc(ex.name)}</h2><p class="muted small">Machine prise, pas le matériel, gêne ? Choisis une alternative.</p>
-    ${alts.map(a => `<div class="pick-item" data-a="${a}"><div><div style="font-weight:600">${esc(EXERCISES[a].name)}</div><div class="xs muted">${esc(EXERCISES[a].muscle)}</div></div><div class="add">${I.swap}</div></div>`).join("")}`, { z: 60 });
-  $$("[data-a]", sh.el).forEach(b => b.onclick = () => { sh.close(); S.swap(b.dataset.a); resetInputs(); render(); const intro = S.intro(); speak(intro.say, { interrupt: true }); });
+  const sh = sheet(`<h2 class="h2">Remplacer ${esc(ex.name)}</h2><p class="muted small">Machine prise, pas le matériel, gêne ? Les plus proches d'abord.</p>
+    ${alts.map(a => `<div class="pick-item swap-alt" data-a="${a.id}" role="button" tabindex="0"><div class="grow"><div style="font-weight:600">${esc(EXERCISES[a.id].name)}${a.tier ? ` <span class="chip xs">${TIER[a.tier]}</span>` : ""}</div>
+      ${a.keeps ? `<div class="xs muted">Garde : ${esc(a.tier === 3 ? a.keeps.replace(/, même fonction$/, "") : a.keeps)}${a.changes ? `<br>Change : ${esc(a.changes)}` : ""}</div>` : `<div class="xs muted">${esc(EXERCISES[a.id].muscle)}</div>`}</div><div class="add">${I.swap}</div></div>`).join("")}`, { z: 60 });
+  $$("[data-a]", sh.el).forEach(b => b.onclick = () => { sh.close(); S.swap(b.dataset.a, swapWhy(b.dataset.a, ex.id) || null); resetInputs(); render(); const intro = S.intro(); speak(intro.say, { interrupt: true }); });
 }
 
 /* ---------- Coach pendant la séance ---------- */
@@ -774,8 +797,16 @@ function askCoach({ q: asked = "", voice = false } = {}) {
       say(`${t} ${k === "easier" ? "Garde une technique propre et 1 à 2 reps en réserve." : "Si ça reste facile, on remontera encore à la série suivante."}`);
       speak(t.replace(/\*\*/g, ""), { interrupt: true });
     } else if (k === "pain") {
-      say("**Arrête l'exercice si la douleur est vive ou si elle pique.** Gêne légère : baisse la charge et réduis l'amplitude. Sinon, remplace-le par une variante qui ne fait pas mal, et parles-en à un professionnel si ça dure.");
-      acts.innerHTML = `<button class="chip red" id="ak-swap">${I.swap} Remplacer l'exercice</button>`;
+      say("**Où as-tu mal ?** J'arrête l'exercice, je retiens la zone pour la ménager et je te propose un remplaçant qui l'épargne. Gêne légère : tu peux aussi baisser la charge et réduire l'amplitude. Si ça dure, parles-en à un professionnel.");
+      const guess = likelyZone(ex.id);
+      acts.innerHTML = `${ZONE_KEYS.map(z => `<button class="chip ${z === guess ? "red" : ""}" data-zone="${z}">${ZONE_LABELS[z]}</button>`).join("")}<button class="chip" id="ak-swap">${I.swap} Juste remplacer</button>`;
+      $$("[data-zone]", acts).forEach(z => z.onclick = () => {
+        sh.close(); endRest(false);
+        const r = S.painStop(z.dataset.zone);
+        save();
+        if (S.finished) return finish();
+        resetInputs(); render(); announce(r.events);
+      });
       $("#ak-swap", sh.el).onclick = () => { sh.close(); openSwap(); };
     } else if (k === "busy") { sh.close(); openSwap(); }
     else if (k === "tech" || k === "breath" || k === "tempo" || k === "motiv") {

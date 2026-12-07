@@ -3,7 +3,7 @@ import { GOALS, EXERCISES } from "./data.js";
 import { state, save, getProgram, sessionsOn, weekStart } from "./store.js";
 import { CLASSICS, CLASSIC_DAYS } from "./classics.js";
 import { LOC } from "./i18n.js";
-import { SLOTS, chooseExercises, whyPick, isStrength, sensitiveZones, effectiveSets, volumeTarget, MAIN_MUSCLES, HIT, antagonistPairs } from "./kinesio.js";
+import { SLOTS, chooseExercises, whyPick, isStrength, sensitiveZones, effectiveSets, volumeTarget, MAIN_MUSCLES, HIT, antagonistPairs, ZONE_WARMUP, ZONE_LABELS, ZONE_NAMES, EQUIP_ALLOWED } from "./kinesio.js";
 import { moveOf } from "./moves.js";
 import { recovery } from "./recovery.js";
 import { balanceOf } from "./balance.js";
@@ -377,4 +377,22 @@ export function warmupFor(p) {
   if (ms.length && up / ms.length >= 0.7) return "warmup_upper";
   if (ms.length && low / ms.length >= 0.7) return "warmup_lower";
   return "warmup_full";
+}
+// L'échauffement de la séance, avec la mobilité des zones sensibles que le coach connaît (gêne signalée, mémoire) :
+// les exercices de la zone passent en tête, avec leur raison
+export function warmupProgram(p, id = warmupFor(p)) {
+  const base = getProgram(id);
+  if (!base) return null;
+  const zones = sensitiveZones(), allowed = EQUIP_ALLOWED[state.profile?.equipment] ?? null;
+  if (!zones.length) return base;
+  const why = z => `${ZONE_LABELS[z]} sensible : on prépare ${ZONE_NAMES[z]} avant de charger.`;
+  const items = base.exercises.map(e => ({ ...e })), have = new Set(items.map(e => e.id)), add = [];
+  for (const z of zones) for (const k of ZONE_WARMUP[z] || []) {
+    const there = items.find(e => e.id === k);
+    if (there) { there.whyBio ||= why(z); continue; }
+    if (have.has(k) || !EXERCISES[k] || (allowed && !allowed.includes(EXERCISES[k].equip))) continue;
+    have.add(k);
+    add.push({ id: k, sets: 1, reps: [30, 45], weight: 0, rest: 10, rpe: 5, whyBio: why(z) });
+  }
+  return { ...base, exercises: [...add, ...items], zones };
 }
