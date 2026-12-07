@@ -22,9 +22,11 @@ test("fiche d'un muscle : origine, insertion, portions avec leur exercice, et to
 
 test("mécanique d'un exercice : concentrique, excentrique, plan, profil, stabilité, portion visée", () => {
   const c = exerciseFiche("curl");
-  assert.match(c, /Coude<\/b>\s*<span><i class="kin-ph con">Concentrique<\/i>Flexion<\/span>/);
-  assert.match(c, /Excentrique<\/i>Extension/);
-  assert.match(c, /Plan sagittal/);
+  // les mots savants viennent avec leur traduction (« Effort (concentrique) », « Plan sagittal : mouvement d'avant en arrière »)
+  assert.match(c, /Coude<\/b>\s*<span><i class="kin-ph con">Effort \(concentrique\)<\/i>Flexion<\/span>/);
+  assert.match(c, /Retour freiné \(excentrique\)<\/i>Extension/);
+  assert.match(c, /Plan sagittal : mouvement d(&#39;|')avant en arrière/);
+  assert.doesNotMatch(exerciseFiche("plank"), /\([^)]*\(/, "pas de parenthèses imbriquées");
   assert.match(c, /data-kin-muscle="biceps"/);
   const i = exerciseFiche("incline");
   assert.match(i, /Vise le haut des pecs \(faisceau claviculaire\), que le couché touche peu/);

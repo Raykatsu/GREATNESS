@@ -10,7 +10,8 @@ import { workoutKind, activeKcal, coveredBy } from "./workoutlog.js";
 import { liveHr, hrStats } from "./heart.js";
 import { widgetData } from "./widgetdata.js";
 import { cycleInfo, isWorkout, todaysMission, adaptOf, warmupProgram } from "./planner.js";
-import { ZONE_KEYS, ZONE_LABELS, likelyZone, rankAlternatives, swapWhy, EQUIP_ALLOWED } from "./kinesio.js";
+import { ZONE_KEYS, ZONE_LABELS, likelyZone, rankAlternatives, swapWhy, EQUIP_ALLOWED, bioOf, techniqueFor } from "./kinesio.js";
+import { openWhy } from "./kinesio-ui.js";
 import { pickExercises, tipsHtml } from "./train.js";
 import { restTip, quickAnswer, expressPlan, postTips } from "./advice.js";
 import { defaultItem } from "./create.js";
@@ -168,6 +169,16 @@ async function warGo() {
   window.open(warLink(war, spotify ? "spotify" : ""), "_blank", "noopener");
   render();
 }
+// L'intro d'un exercice, dite par le coach : la consigne, puis pourquoi cet exercice en une phrase (en mode taquin, avec
+// une pique : « Pas choisi au hasard, hein : … »)
+function sayIntro(intro, before = "") {
+  if (!intro) return speak(before.trim(), { interrupt: true });
+  speak(`${before}${intro.say}`, { interrupt: true });
+  if (!intro.bio) return;
+  const q = banterOn() ? quip("whyBio", { s: tr(intro.bio) }) : "";
+  if (q) speak(q, { raw: true }); else speak(intro.bio);
+}
+
 export function startWithWarmup(warmupId, program, readiness, exit) {
   startLive(warmupProgram(program, warmupId) || getProgram(warmupId), readiness, exit);
   chain = { program, readiness };
@@ -193,7 +204,7 @@ export function startLive(program, readiness, exit) {
   const ck = banterOn() && readiness ? quipOf(checkinSituation(readiness)) : "";
   if (ck) setTimeout(() => { if (S) mascot.say(ck, { mood: "happy", raw: true }); }, 3400);
   else if (!S.current) setTimeout(() => mascot.say("Séance libre : ajoute ton premier exercice !", { mood: "happy" }), 900);
-  speak(`${S.verdict.text} ${rest?.say || ""} ${intro?.say || ""}`, { interrupt: true });
+  sayIntro(intro, `${S.verdict.text} ${rest?.say || ""} `);
   if (aiReady() && S.current) {
     aiBrief(S).then(txt => {
       if (!txt || !S) return;
@@ -368,6 +379,7 @@ function render() {
       <button class="icon-btn cues-toggle ${showCues ? "sel" : ""}" id="cues-btn" aria-label="Technique" aria-expanded="${showCues}">${I.info}</button>
     </div>
     <div class="ex-chips"><span class="chip red">${I.flame}Objectif ${target(ex)}</span>${simple ? "" : `<span class="chip">Ressenti ${ex.rpe}</span>`}${ex.plateau ? `<span class="chip amber">Relance plateau</span>` : ""}</div>
+    ${bioOf(ex.id, ex.whyBio) ? `<button class="ex-bio" id="ex-bio" aria-label="Pourquoi cet exercice ? ${esc(bioOf(ex.id, ex.whyBio))}">${I.info}<span>${esc(bioOf(ex.id, ex.whyBio))}</span></button>` : ""}
     ${showCues ? `<div class="cues"><ul class="grow">${ex.cues.map(c => `<li>${esc(c)}</li>`).join("")}</ul></div>` : ""}
     ${ex.suggest && !ex.done.length && EXERCISES[ex.suggest.id] ? `<div class="kin-suggest"><p class="small"><b>Suggestion du coach.</b> ${esc(ex.suggest.why)}</p>
       <div class="acts"><button class="btn btn-primary btn-sm" id="sg-yes">${I.swap} Remplacer</button><button class="btn btn-soft btn-sm" id="sg-no">Garder le mien</button></div></div>` : ""}
@@ -459,7 +471,7 @@ function addExercise() {
     ids.forEach(id => S.addExercise(defaultItem(id)));
     S.idx = S.plan.length - ids.length;
     resetInputs(); render();
-    const intro = S.intro(); speak(intro.say, { interrupt: true });
+    sayIntro(S.intro());
   });
 }
 
@@ -533,7 +545,7 @@ function bind(ex) {
     if (i === S.idx) return;
     if (!S.jump(i)) return toast("Exercice déjà terminé.");
     resetInputs(); render();
-    const intro = S.intro(); speak(intro.say, { interrupt: true });
+    sayIntro(S.intro());
   });
   const setVal = (k, v) => {
     ui[k] = v;
@@ -566,8 +578,9 @@ function bind(ex) {
   $("#pain")?.addEventListener("change", e => { ui.pain = e.target.checked; if (ui.pain && !ui.painZone) ui.painZone = likelyZone(ex.id); paintZones(); });
   bindZones();
   // séance perso : le coach suggère, tu choisis (Remplacer / Garder le mien)
-  $("#sg-yes")?.addEventListener("click", () => { const sg = ex.suggest; if (sg && S.replaceAt(S.idx, sg.id, sg.why)) { resetInputs(); render(); const intro = S.intro(); speak(intro.say, { interrupt: true }); } });
+  $("#sg-yes")?.addEventListener("click", () => { const sg = ex.suggest; if (sg && S.replaceAt(S.idx, sg.id, sg.why)) { resetInputs(); render(); sayIntro(S.intro()); } });
   $("#sg-no")?.addEventListener("click", () => { ex.suggest = null; render(); });
+  $("#ex-bio")?.addEventListener("click", () => openWhy(ex.id, { items: S.plan, i: S.idx, weight: ex.type === "load" ? ex.weight : 0, reps: ex.reps, whyBio: ex.whyBio }));
   $("#add-set").onclick = () => { S.addSet(); render(); toast("Série ajoutée"); };
   $("#add-ex").onclick = addExercise;
   const noteSheet = () => {
@@ -583,7 +596,7 @@ function bind(ex) {
   $("#swap").onclick = openSwap;
   $("#ask").onclick = () => askCoach();
   $("#undo")?.addEventListener("click", () => { endRest(false); if (S.undo()) { resetInputs(); const ex2 = S.current; const d = ex2.done.length; render(); toast(`Série ${d + 1} annulée`); } });
-  $("#add-alt")?.addEventListener("click", () => { const { swap: id, swapWhy: why } = S.log[0]; S.log[0].swap = null; S.insertAlt(id, why); resetInputs(); render(); const intro = S.intro(); speak(intro.say, { interrupt: true }); });
+  $("#add-alt")?.addEventListener("click", () => { const { swap: id, swapWhy: why } = S.log[0]; S.log[0].swap = null; S.insertAlt(id, why); resetInputs(); render(); sayIntro(S.intro()); });
 }
 
 function announce(events) {
@@ -732,7 +745,7 @@ function endRest(announceNext) {
     beep(1320, 0.22, "square", 0.08); vibrate("warning"); // fin du repos
     setTimeout(() => mascot.lift(), 900);
     const n = S.current;
-    if (!n.introduced) { const intro = S.intro(); render(); speak(intro.say, { interrupt: true }); return; }
+    if (!n.introduced) { const intro = S.intro(); render(); sayIntro(intro); return; }
     speak(`C'est reparti. Série ${n.done.length + 1}. ${n.type === "load" ? n.weight + " kilos, " : ""}${n.goal} ${n.type === "time" ? "secondes" : "répétitions"}.`, { interrupt: true });
   }
 }
@@ -752,7 +765,7 @@ function openSwap() {
   const sh = sheet(`<h2 class="h2">Remplacer ${esc(ex.name)}</h2><p class="muted small">Machine prise, pas le matériel, gêne ? Les plus proches d'abord.</p>
     ${alts.map(a => `<div class="pick-item swap-alt" data-a="${a.id}" role="button" tabindex="0"><div class="grow"><div style="font-weight:600">${esc(EXERCISES[a.id].name)}${a.tier ? ` <span class="chip xs">${TIER[a.tier]}</span>` : ""}</div>
       ${a.keeps ? `<div class="xs muted">Garde : ${esc(a.tier === 3 ? a.keeps.replace(/, même fonction$/, "") : a.keeps)}${a.changes ? `<br>Change : ${esc(a.changes)}` : ""}</div>` : `<div class="xs muted">${esc(EXERCISES[a.id].muscle)}</div>`}</div><div class="add">${I.swap}</div></div>`).join("")}`, { z: 60 });
-  $$("[data-a]", sh.el).forEach(b => b.onclick = () => { sh.close(); S.swap(b.dataset.a, swapWhy(b.dataset.a, ex.id) || null); resetInputs(); render(); const intro = S.intro(); speak(intro.say, { interrupt: true }); });
+  $$("[data-a]", sh.el).forEach(b => b.onclick = () => { sh.close(); S.swap(b.dataset.a, swapWhy(b.dataset.a, ex.id) || null); resetInputs(); render(); sayIntro(S.intro()); });
 }
 
 /* ---------- Coach pendant la séance ---------- */
@@ -794,7 +807,8 @@ function askCoach({ q: asked = "", voice = false } = {}) {
     if (k === "harder" || k === "easier") {
       const t = adjust(k === "harder" ? 1 : -1);
       render(); sub();
-      say(`${t} ${k === "easier" ? "Garde une technique propre et 1 à 2 reps en réserve." : "Si ça reste facile, on remontera encore à la série suivante."}`);
+      const tq = k === "harder" ? techniqueFor(ex.id) : null; // intermédiaire ou avancé, isolation ou machine seulement
+      say(`${t} ${k === "easier" ? "Garde une technique propre et 1 à 2 reps en réserve." : "Si ça reste facile, on remontera encore à la série suivante."}${tq ? ` Autre option, sur la dernière série : **${tq.name}**. ${tq.text}` : ""}`);
       speak(t.replace(/\*\*/g, ""), { interrupt: true });
     } else if (k === "pain") {
       say("**Où as-tu mal ?** J'arrête l'exercice, je retiens la zone pour la ménager et je te propose un remplaçant qui l'épargne. Gêne légère : tu peux aussi baisser la charge et réduire l'amplitude. Si ça dure, parles-en à un professionnel.");

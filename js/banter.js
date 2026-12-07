@@ -112,6 +112,13 @@ export const LINES = {
     "La tendance va dans le bon sens. Continue et je vais devoir trouver autre chose à critiquer.",
     "La balance t'aime bien en ce moment. Profite, elle est pas toujours aussi sympa.",
   ],
+  // séance : pourquoi cet exercice, en une phrase (%s : la raison, déjà dans la langue de l'app)
+  whyBio: [
+    "Pas choisi au hasard, hein : %s",
+    "Petite leçon d'anatomie offerte par la maison : %s",
+    "Et non, ce n'est pas pour faire joli : %s",
+    "Retiens bien, tu pourras frimer à la salle : %s",
+  ],
   // séance : le repos est fini depuis plus d'une minute et la série ne vient pas
   restOver: [
     "Le repos est fini depuis un moment… tu scrolles ou tu t'entraînes ?",

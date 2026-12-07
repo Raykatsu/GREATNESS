@@ -6,12 +6,13 @@ import { EXERCISES, GOALS } from "./data.js";
 import { MUSCLES } from "./body.js";
 import { state, getProgram } from "./store.js";
 import { weeklySets } from "./balance.js";
-import { cycleInfo, BLOCKS, LAYOUTS } from "./planner.js";
+import { cycleInfo, BLOCKS, LAYOUTS, planStatus, weekPlanNow, weekLoad, isWorkout } from "./planner.js";
 import {
-  MUSCLE_INFO, ACTIONS, PLANES, CONTRACTIONS, PROFILES, STABILITY, JOINTS, FREQUENCY,
-  exerciseInfo, partOf, volumeTarget, weekFrequency, MAIN_MUSCLES, ZONE_LABELS,
+  MUSCLE_INFO, ACTIONS, PLANES, CONTRACTIONS, PROFILES, STABILITY, JOINTS, FREQUENCY, PLANE_PLAIN, GROUP_NAME,
+  exerciseInfo, partOf, partLabel, volumeTarget, weekFrequency, MAIN_MUSCLES, ZONE_LABELS, bioOf, fnName, orderReason,
+  intensityCheck, sensitiveZones, stressOn, spareAlternative, techniqueFor,
 } from "./kinesio.js";
-import { esc, I } from "./ui.js";
+import { esc, I, sheet } from "./ui.js";
 import { isEn, tr } from "./i18n.js";
 
 const fold = s => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
@@ -52,14 +53,14 @@ export function exerciseFiche(id) {
   const part = partOf(k.muscle, k.part);
   const stress = Object.entries(k.stress || {}).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).map(([z, v]) => `${ZONE_LABELS[z]}${v >= 2 ? " (beaucoup)" : ""}`);
   return `<div class="kin-ex">
-    ${part ? `<p class="kin-target">${I.bolt}<span><b>${k.note ? esc(cap(k.note)) : `Vise ${esc(part.plain)} (${esc(part.name.toLowerCase())})`}.</b>
+    ${part ? `<p class="kin-target">${I.bolt}<span><b>${k.note ? esc(cap(k.note)) : `Vise ${esc(part.plain)} (${esc(partLabel(part))})`}.</b>
       <button type="button" class="link" data-kin-muscle="${esc(k.muscle)}">Fiche du muscle : ${esc(MUSCLES[k.muscle].toLowerCase())}</button></span></p>` : ""}
     <h3 class="demo-h">Mouvement articulaire</h3>
     <div class="kin-joints">${k.joints.map(j => `<div class="kin-joint"><b>${esc(cap(JOINTS[j.joint] || ""))}</b>
-      <span><i class="kin-ph con">Concentrique</i>${esc(cap(j.con))}</span>
-      ${j.con !== j.ecc ? `<span><i class="kin-ph ecc">Excentrique</i>${esc(cap(j.ecc))}</span>` : ""}</div>`).join("")}</div>
+      <span><i class="kin-ph con">Effort (concentrique)</i>${esc(cap(j.con))}</span>
+      ${j.con !== j.ecc ? `<span><i class="kin-ph ecc">Retour freiné (excentrique)</i>${esc(cap(j.ecc))}</span>` : ""}</div>`).join("")}</div>
     <dl class="kin-dl">
-      <div><dt>Plan</dt><dd>${esc(PLANES[k.plane].name)} · ${esc(PLANES[k.plane].axis)}</dd></div>
+      <div><dt>Plan</dt><dd>${esc(PLANES[k.plane].name)} : ${esc(PLANE_PLAIN[k.plane])} · ${esc(PLANES[k.plane].axis)}</dd></div>
       <div><dt>Type</dt><dd>${k.multi ? "Polyarticulaire : plusieurs articulations bougent" : k.iso ? "Isométrique : on tient sans bouger" : "Monoarticulaire : une seule articulation bouge"}</dd></div>
       <div><dt>Profil de résistance</dt><dd>${esc(PROFILES[k.profile].name)} : ${esc(PROFILES[k.profile].text.toLowerCase())}</dd></div>
       <div><dt>Stabilité</dt><dd>${esc(STABILITY[k.stab])}</dd></div>
@@ -67,6 +68,76 @@ export function exerciseFiche(id) {
     </dl>
   </div>`;
 }
+/* ---------- « Pourquoi ? » d'un exercice, dans la séance où il est ---------- */
+// Son rôle ici : la raison du choix, la fonction qu'il couvre (et celles des autres exercices du même groupe), sa place,
+// la charge vérifiée avec le 1RM estimé, une zone sensible qu'il sollicite, une technique pour corser ; puis sa fiche.
+// ctx : { items (exercices de la séance), i (sa place), weight (charge prévue), reps ([min, max]), whyBio }
+export function whyLines(id, { items = [], i = -1, weight = 0, reps = null, whyBio = null } = {}) {
+  const k = exerciseInfo(id), lines = [], bio = bioOf(id, whyBio);
+  if (bio) lines.push(bio);
+  if (!k?.strength) return lines;
+  const mates = items.filter((e, n) => n !== i && e.id !== id && exerciseInfo(e.id)?.strength && exerciseInfo(e.id).g === k.g);
+  const fn = fnName(id), fns = [...new Set([fn, ...mates.map(e => fnName(e.id))].filter(Boolean))];
+  if (fn) lines.push(mates.length
+    ? `Sa fonction : ${fn}. Avec ${mates.map(e => EXERCISES[e.id].name).join(", ")}, la séance couvre ${fns.length} fonction${fns.length > 1 ? "s" : ""} pour ${GROUP_NAME[k.g]} : ${fns.join(", ")}.`
+    : `Sa fonction : ${fn}. C'est le seul exercice pour ${GROUP_NAME[k.g]} dans cette séance.`);
+  const n = items.length, at = i >= 0 ? i : items.findIndex(e => e.id === id);
+  if (at >= 0 && n > 1) lines.push(`Exercice ${at + 1} sur ${n} : ${orderReason(id)}.`);
+  const best = state.lifts?.[id]?.best;
+  if (EXERCISES[id]?.type === "load" && weight > 0 && best > 0) lines.push(intensityCheck(weight, best, reps?.[0]).text);
+  for (const z of sensitiveZones()) {
+    const s = stressOn(id, z);
+    if (!s) continue;
+    const alt = spareAlternative(id, z, { exclude: items.map(e => e.id) });
+    lines.push(`${ZONE_LABELS[z]} sensible : cet exercice la sollicite ${s >= 2 ? "beaucoup" : "un peu"}.${alt ? ` Si ça gêne : ${EXERCISES[alt.id].name}.` : ""}`);
+  }
+  const t = techniqueFor(id);
+  if (t) lines.push(`Pour corser sans charger plus : ${t.name}. ${t.text}`);
+  return lines;
+}
+export function openWhy(id, ctx = {}) {
+  const ex = EXERCISES[id];
+  if (!ex) return null;
+  const lines = whyLines(id, ctx);
+  return sheet(`<div class="kin-why">
+    <div class="eyebrow">${esc(ex.muscle)}</div><h2 class="h2">Pourquoi ${esc(ex.name)} ?</h2>
+    ${lines.length ? `<h3 class="demo-h">Dans cette séance</h3><ul class="kin-why-l">${lines.map(l => `<li>${esc(l)}</li>`).join("")}</ul>` : ""}
+    ${exerciseFiche(id)}
+    ${ex.custom ? "" : `<button type="button" class="btn btn-soft btn-block mt" data-demo="${esc(id)}">${I.play} Voir la démo</button>`}
+  </div>`, { z: 70 });
+}
+
+/* ---------- « Pourquoi ce programme ? » (accueil, Ta semaine) ---------- */
+// 3 ou 4 lignes : le split et sa raison, la fréquence de chaque muscle principal, ses séries contre le repère de ton
+// niveau (honnête quand un muscle déborde), le bloc du cycle et la prochaine semaine allégée
+const SPLIT_WHY = [[/^Full body/, "tout le corps à chaque séance, idéal pour apprendre et répéter les mouvements"],
+  [/^Haut \/ bas \/ full/, "haut, bas, puis tout le corps : chaque muscle revient 2 fois"],
+  [/^Haut \/ bas/, "le haut et le bas alternent : l'un récupère pendant que l'autre travaille"],
+  [/^PPL/, "pousser, tirer, jambes : chaque séance travaille une famille de mouvements"]];
+const LEVEL = { debutant: "débutant", intermediaire: "intermédiaire", avance: "avancé" };
+export function programWhy(now = new Date()) {
+  const st = planStatus(state.weekPlan), plan = weekPlanNow(now);
+  const ids = Object.values(plan).filter(id => isWorkout(getProgram(id))).map(String);
+  if (!ids.length) return [];
+  const split = splitName(ids), why = SPLIT_WHY.find(([re]) => re.test(split))?.[1];
+  const { sets, freq } = weekLoad(plan), t = volumeTarget(), days = ids.length;
+  const lines = [st.kind === "manual"
+    ? `Ta semaine, réglée à la main : ${split.toLowerCase()} sur ${days} jour${days > 1 ? "s" : ""}. Je la garde telle quelle.`
+    : `${split} sur ${days} jour${days > 1 ? "s" : ""}${why ? ` : ${why}` : ""}.`];
+  lines.push(`Chaque muscle principal par semaine : ${MAIN_MUSCLES.map(m => `${MUSCLES[m].toLowerCase()} ${freq[m] || 0} fois`).join(", ")} (repère : ${FREQUENCY[0]} à ${FREQUENCY[1]}).`);
+  const over = MAIN_MUSCLES.filter(m => (sets[m] || 0) > t[1]);
+  lines.push(`Séries par muscle : ${MAIN_MUSCLES.map(m => `${MUSCLES[m].toLowerCase()} ${dec(sets[m] || 0)}`).join(", ")} ; repère ${LEVEL[state.profile?.experience] || "intermédiaire"} : ${t[0]} à ${t[1]}.${over.length ? ` ${cap(over.map(m => MUSCLES[m].toLowerCase()).join(" et "))} ${over.length > 1 ? "dépassent : ils aident" : "dépasse : il aide"} dans les gros mouvements, le travail direct est au minimum.` : ""}`);
+  const c = cycleInfo(now.getTime());
+  lines.push(c.block ? `Semaine ${c.pos} sur 7 du cycle, bloc ${BLOCKS[c.block].name} : ${BLOCKS[c.block].text.toLowerCase()} ${c.deload ? "C'est la semaine allégée." : `Semaine allégée dans ${c.next} semaine${c.next > 1 ? "s" : ""}.`}`
+    : "Pas de cycle en cours : prévois une semaine plus légère toutes les 4 à 8 semaines.");
+  return lines;
+}
+export function programWhyHtml(now = new Date()) {
+  const lines = programWhy(now);
+  return lines.length ? `<details class="week-why"><summary>${I.info}<span>Pourquoi ce programme ?</span></summary>
+    <ul>${lines.map(l => `<li>${esc(l)}</li>`).join("")}</ul></details>` : "";
+}
+
 // Erreurs fréquentes et leur conséquence
 export const mistakesHtml = list => `<ul class="demo-list ko kin-mis">${list.map(x => `<li>${I.x}<span><b>${esc(x.err)}</b><em>→ ${esc(x.why)}</em></span></li>`).join("")}</ul>`;
 

@@ -6,7 +6,8 @@ import { defaultItem, exerciseForm } from "./create.js";
 import { shareProgram } from "./social.js";
 import { state, save, allPrograms, tombstone } from "./store.js";
 import { adaptToGoal, estimateMinutes, todaysMission, isWorkout, warmupFor, warmupProgram } from "./planner.js";
-import { ZONE_NAMES } from "./kinesio.js";
+import { ZONE_NAMES, bioOf } from "./kinesio.js";
+import { openWhy } from "./kinesio-ui.js";
 import { blockNote } from "./cycle-ui.js";
 import { readinessScore, readinessVerdict, progressionOf } from "./engine.js";
 import { strainNote } from "./recovery-ui.js";
@@ -146,6 +147,7 @@ function exList(list, host, onChange, opts = {}) {
         <div class="pv-name">${esc(EXERCISES[e.id].name)}${demoBtn(e.id, "demo-sm")}</div>
         <div class="pv-sub tnum">${fmtReps(e)} · repos ${e.rest} s${w && !e.ramp && !e.scheme ? ` · ${String(w).replace(".", ",")} kg` : ""}${e.fixed?.note ? ` · <span class="pv-goal-tag">🎯 objectif</span>` : ""}</div>
         ${pl && pl.move !== "first" && pl.why ? `<p class="pv-why mv-${pl.move}"><i aria-hidden="true">${pl.move === "up" ? "↑" : pl.move === "down" ? "↓" : "→"}</i><span>${esc(pl.why)}</span></p>` : ""}
+        ${bioOf(e.id, e.whyBio) ? `<p class="pv-bio">${esc(bioOf(e.id, e.whyBio))} <button type="button" class="link pv-whybtn" data-a="why" data-i="${i}" aria-label="Pourquoi ${esc(EXERCISES[e.id].name)} ?">Pourquoi ?</button></p>` : ""}
       </div>
       <div class="tools">
         <button class="icon-btn plain" data-a="up" data-i="${i}" aria-label="Monter" ${i === 0 ? "disabled" : ""}>${I.up}</button>
@@ -159,6 +161,10 @@ function exList(list, host, onChange, opts = {}) {
     </li>`; }).join("")}</ol>` : `<div class="empty">${I.plus}<b>Séance vide</b>Ajoute des exercices pour composer ta séance.</div>`;
   $$("[data-a]", host).forEach(b => b.onclick = () => {
     const i = +b.dataset.i, a = b.dataset.a;
+    if (a === "why") {
+      const e = list[i], pl = plan(e);
+      return openWhy(e.id, { items: list, i, weight: EXERCISES[e.id].type === "load" ? (pl ? pl.weight : e.weight) : 0, reps: e.reps, whyBio: e.whyBio });
+    }
     if (a === "minus") list[i].sets = Math.max(1, list[i].sets - 1);
     if (a === "plus") list[i].sets = Math.min(8, list[i].sets + 1);
     if (a === "up" && i > 0) [list[i - 1], list[i]] = [list[i], list[i - 1]];

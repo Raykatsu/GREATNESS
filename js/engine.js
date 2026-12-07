@@ -6,7 +6,7 @@ import { warmupSets, warmupText } from "./warmup.js";
 import { state, e1rm, lastPerformance, exerciseHistory } from "./store.js";
 import { recovery, exerciseReady, programStrain } from "./recovery.js";
 import { goalFix } from "./goals.js";
-import { BLOCKED_TIP, likelyZone, spareAlternative, stabilizerSwap, guidedVariant, zoneMemory, EQUIP_ALLOWED, exerciseInfo, ZONE_LABELS } from "./kinesio.js";
+import { BLOCKED_TIP, likelyZone, spareAlternative, stabilizerSwap, guidedVariant, zoneMemory, EQUIP_ALLOWED, exerciseInfo, ZONE_LABELS, bioOf, bioSpoken } from "./kinesio.js";
 import { addMemory } from "./memory.js";
 
 const round = (v, step) => Math.max(0, Math.round(v / step) * step);
@@ -259,9 +259,10 @@ export class Session {
     if (ssMates.length) warm += ` Superset avec ${ssMates.join(" et ")} : enchaîne sans repos.`;
     if (ex.plateau) warm += " Ça stagne depuis 3 séances : on recule de 10 % pour mieux repartir.";
     if (ex.sore) warm += " Muscles pas encore remis : une série de moins et charge un peu allégée.";
-    if (ex.adapted && ex.whyBio) warm += ` ${ex.whyBio}`;
-    return this.push({ kind: "info", title: ex.name, text: `${ex.sets} série${ex.sets > 1 ? "s" : ""} · objectif ${fmtTarget(ex)}. ${cue}${warm}`,
-      say: `${ex.name}. ${ex.sets} série${ex.sets > 1 ? "s" : ""}. Objectif : ${target}. ${cue}${warm}` });
+    // pourquoi cet exercice : écrit quand il remplace celui prévu, dit par le coach dans tous les cas (une phrase)
+    const changed = ex.adapted && ex.whyBio ? ` ${ex.whyBio}` : "";
+    return this.push({ kind: "info", title: ex.name, text: `${ex.sets} série${ex.sets > 1 ? "s" : ""} · objectif ${fmtTarget(ex)}. ${cue}${warm}${changed}`,
+      say: `${ex.name}. ${ex.sets} série${ex.sets > 1 ? "s" : ""}. Objectif : ${target}. ${cue}${warm}`, bio: bioSpoken(bioOf(ex.id, ex.whyBio), ex.name) });
   }
 
   // Aller directement à un exercice (ordre libre).

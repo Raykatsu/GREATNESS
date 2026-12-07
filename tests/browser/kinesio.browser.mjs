@@ -66,3 +66,27 @@ test("Remplacer : alternatives classées, ce que chacune garde et change, sans c
     assert.deepEqual(errors, []);
   } finally { await app.close(); }
 });
+
+test("savoir l'expliquer : « Pourquoi ce programme ? » à l'accueil, « Pourquoi ? » sur l'aperçu, la raison sous le nom en séance", { timeout: 120000 }, async () => {
+  const app = await openApp();
+  const { page, errors } = app;
+  try {
+    await signup(page, "kine3", "1357");
+    await go(page, "#/");
+    const week = await page.$eval(".week-why", e => { e.setAttribute("open", ""); return e.innerText; });
+    assert.match(week, /Pourquoi ce programme/); assert.match(week, /par semaine/); assert.match(week, /Séries par muscle/);
+    await go(page, "#/train");
+    await page.click('.prog[data-id="push"]'); await sleep(600);
+    assert.ok((await page.$$(".pv-bio")).length >= 4);
+    await page.click(".pv-whybtn"); await sleep(500);
+    const why = await page.$eval(".kin-why", e => e.innerText);
+    assert.match(why, /Dans cette séance/); assert.match(why, /Exercice 1 sur \d/); assert.match(why, /Sa fonction|seul exercice/);
+    await page.evaluate(() => document.querySelectorAll(".sheet-wrap").forEach((n, i, a) => { if (i === a.length - 1) n.remove(); }));
+    await page.click("#start"); await sleep(600);
+    await page.click("#ci-go"); await page.waitForSelector("#log", { timeout: 10000 });
+    assert.match(await page.$eval("#ex-bio", e => e.innerText), /pecs/);
+    await page.click("#ex-bio"); await sleep(500);
+    assert.match(await page.$eval(".kin-why", e => e.innerText), /Exercice 1 sur/);
+    assert.deepEqual(errors, []);
+  } finally { await app.close(); }
+});

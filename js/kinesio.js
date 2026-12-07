@@ -676,8 +676,10 @@ export function roleSentence(id) {
   if (!i?.strength) return "";
   if (i.note) return i.note;
   const part = partOf(i.muscle, i.part);
-  return part ? `vise ${part.plain} (${part.name.toLowerCase()})` : "";
+  return part ? `vise ${part.plain} (${partLabel(part)})` : "";
 }
+// Le nom savant d'une portion, pour la parenthèse : « Gainage (transverse) » → « transverse »
+export const partLabel = part => { const nm = part.name.toLowerCase(); return nm.match(/\(([^)]+)\)/)?.[1] || nm; };
 // Ce qu'un remplaçant garde : « mêmes pectoraux »
 export function keepsText(id, other) {
   const a = exerciseInfo(id), b = other ? exerciseInfo(other) : null;
@@ -694,6 +696,39 @@ export function spareHow(id, other, zone) {
   if (a.plane !== b.plane) return `autre plan, moins de contrainte sur ${where}`;
   if (a.stab === "cable" && b.stab === "libre") return `tension douce, moins de contrainte sur ${where}`;
   return `moins de contrainte sur ${where}`;
+}
+// Pourquoi cet exercice, en une phrase, pour tous les programmes : la raison du choix (séance générée, adaptée), sinon
+// son rôle (« Développé couché : vise le milieu et le bas des pecs (faisceau sterno-costal). »)
+export const bioOf = (id, whyBio = null) => whyBio || whyPick(id);
+// La même phrase, dite par le coach juste après le nom de l'exercice : sans le nom répété ni les parenthèses
+export function bioSpoken(text, name = "") {
+  let s = String(text || "").trim();
+  if (name && s.startsWith(`${name} : `)) s = s.slice(name.length + 3);
+  s = s.replace(/\s*\([^)]*\)/g, "").replace(/\s+([,.])/g, "$1").split(/(?<=\.)\s/)[0].trim();
+  return s ? s.charAt(0).toUpperCase() + s.slice(1) : "";
+}
+// Les fonctions d'un groupe, en mots simples (« Pourquoi ? » : ce que la séance couvre)
+export const GROUP_NAME = { pecs: "les pecs", dos: "le dos", epaules: "les épaules", biceps: "les biceps", triceps: "les triceps", jambes: "les jambes", fessiers: "les fessiers", abdos: "les abdos" };
+export const FN_NAME = {
+  "pecs|flat": "poussée à plat", "pecs|incline": "poussée inclinée (haut des pecs)", "pecs|fly": "écarté (pecs étirés)",
+  "dos|vertical": "tirage vertical (largeur)", "dos|horizontal": "tirage horizontal (épaisseur)", "dos|pullover": "bras tendus (grand dorsal seul)", "dos|lumbar": "extension du dos (lombaires)",
+  "epaules|press": "développé au-dessus de la tête", "epaules|lateral": "élévation sur le côté (largeur)", "epaules|front": "élévation devant", "epaules|rear": "arrière d'épaule (posture)", "epaules|shrug": "haussement (trapèzes)",
+  "biceps|mid": "flexion du coude classique", "biceps|stretch": "biceps étiré (bras en arrière)", "biceps|short": "biceps contracté au maximum", "biceps|neutral": "prise neutre (le muscle sous le biceps)", "biceps|grip": "avant-bras et poigne",
+  "triceps|press": "poussée bras serrés", "triceps|stretch": "triceps étiré (bras au-dessus de la tête)", "triceps|short": "extension bras le long du corps",
+  "jambes|knee": "flexion de genou (cuisses)", "jambes|hip": "charnière de hanche (arrière des cuisses)", "jambes|hams": "flexion du genou (ischios)", "jambes|calf": "mollets", "jambes|adduction": "adducteurs",
+  "fessiers|thrust": "poussée de hanche", "fessiers|hinge": "charnière de hanche", "fessiers|abduction": "cuisse vers l'extérieur (moyen fessier)", "fessiers|unilateral": "sur une jambe",
+  "abdos|anti_ext": "gainage (le dos ne se cambre pas)", "abdos|anti_rot": "résister à la torsion", "abdos|hipflex": "relevés de jambes", "abdos|flexion": "enroulement du buste", "abdos|rotation": "rotation du buste",
+};
+export const fnName = id => { const i = exerciseInfo(id); return i?.strength ? FN_NAME[`${i.g}|${i.fn}`] || "" : ""; };
+// Pourquoi à cette place dans la séance (orderExercises)
+export function orderReason(id) {
+  const i = exerciseInfo(id);
+  if (!i?.strength) return "";
+  if (i.g === "abdos") return "à la fin, pour garder le gainage frais pendant les gros mouvements";
+  if (i.big) return "en tête, quand tu es frais, car c'est le plus lourd";
+  if (i.multi) return "après les gros mouvements, car plusieurs articulations travaillent encore";
+  if (i.iso) return "après les mouvements où ce muscle aide, pour ne pas l'épuiser avant";
+  return "au milieu de la séance";
 }
 export function whyPick(id, why = []) {
   const name = EXERCISES[id]?.name || id, role = roleSentence(id);
