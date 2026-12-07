@@ -705,6 +705,66 @@ export function whyPick(id, why = []) {
   return role ? `${name} : ${role}.` : "";
 }
 
+/* ---------- Semaine : superséries, techniques, intensité ---------- */
+// Superséries agoniste / antagoniste (temps court) : deux exercices dont l'un étire ce que l'autre contracte (curl +
+// extension triceps, développé + tirage), tirés des rôles de biomech.js ; jamais les programmes célèbres ni les charges
+// imposées. → la liste avec ss = « A », « B »… sur les paires
+export function antagonistPairs(items = []) {
+  const out = items.map(e => ({ ...e })), used = new Set(out.map((e, i) => (e.ss || e.fixed || e.scheme ? i : -1)).filter(i => i >= 0));
+  const info = out.map(e => exerciseInfo(e.id));
+  // deux exercices opposés : le muscle visé par l'un est l'antagoniste de l'autre (les deux sens valent mieux), de même
+  // gabarit (deux polyarticulaires, ou deux isolations)
+  const fit = (a, b) => {
+    if (!a?.strength || !b?.strength || a.iso || b.iso || a.g === b.g) return 0;
+    const ab = b.antagonist.includes(a.muscle), ba = a.antagonist.includes(b.muscle);
+    return ab || ba ? (ab && ba ? 2 : 1) + (a.multi === b.multi ? 0.5 : 0) : 0;
+  };
+  let letter = 0;
+  for (let i = 0; i < out.length; i++) {
+    if (used.has(i)) continue;
+    let best = -1, score = 0;
+    for (let j = i + 1; j < out.length; j++) if (!used.has(j)) { const f = fit(info[i], info[j]); if (f > score) { score = f; best = j; } }
+    if (best < 0) continue;
+    const tag = String.fromCharCode(65 + letter++);
+    out[i].ss = out[best].ss = tag; used.add(i); used.add(best);
+    // l'antagoniste juste après son partenaire
+    if (best !== i + 1) {
+      const [x] = out.splice(best, 1), [y] = info.splice(best, 1);
+      out.splice(i + 1, 0, x); info.splice(i + 1, 0, y);
+      const moved = new Set([...used].map(k => (k > i && k < best ? k + 1 : k === best ? i + 1 : k)));
+      used.clear(); moved.forEach(k => used.add(k));
+    }
+  }
+  return out;
+}
+// Techniques d'intensité (rest-pause, séries dégressives, tempo) : intermédiaire et avancé seulement, sur une isolation
+// ou une machine, jamais sur un gros mouvement → { k, name, text } ou null
+export const TECHNIQUES = {
+  rest_pause: { name: "Rest-pause", text: "Dernière série : à 1 rep de l'échec, 15 secondes de pause, puis encore 2 ou 3 reps." },
+  drop: { name: "Série dégressive", text: "Dernière série : à 1 rep de l'échec, enlève 20 à 30 % de la charge et continue sans repos." },
+  tempo: { name: "Tempo lent", text: "Descends en 3 à 4 secondes : plus de travail à charge égale, et une technique plus propre." },
+};
+export function techniqueFor(id, experience = state.profile?.experience) {
+  const i = exerciseInfo(id);
+  if (!i?.strength || experience === "debutant" || !experience) return null;
+  if (i.big || i.multi && i.stab === "libre") return null;
+  const k = i.stab === "guide" || i.stab === "cable" ? (i.profile === "short" ? "drop" : "rest_pause") : "tempo";
+  return { k, ...TECHNIQUES[k] };
+}
+// Charge bloquée (pas plus lourd à la maison) : progresser autrement, et le dire
+export const BLOCKED_TIP = "Pas de charge plus lourde ici : progresse par le tempo (3 secondes à la descente), une pause d'une seconde en étirement, plus d'amplitude ou moins de repos.";
+// La charge vérifiée avec le 1RM estimé (sans remplacer le ressenti) : % du 1RM, zone, cohérence avec les reps visées
+export function intensityCheck(weight, best, reps) {
+  if (!(weight > 0 && best > 0)) return null;
+  const pct = Math.round((weight / best) * 100), zone = intensityZone(pct), want = repsZone(reps || 8);
+  // le maximum possible de reps à cette charge (Epley inversé) : au-delà, la charge est trop lourde pour l'objectif
+  const maxReps = Math.max(1, Math.floor(30 * (best / weight - 1)));
+  const ok = !reps || reps <= maxReps;
+  return { pct, zone, maxReps, ok,
+    text: `${String(weight).replace(".", ",")} kg ≈ ${pct} % de ton 1RM estimé (${Math.round(best)} kg) : zone ${INTENSITY[zone]?.name.toLowerCase() || "légère"}${reps ? (ok ? `, cohérent avec ${reps} reps` : `, lourd pour ${reps} reps : ton ressenti décidera`) : ""}.`,
+    want };
+}
+
 /* ---------- Pour l'affichage : textes prêts ---------- */
 export const planeName = k => PLANES[k]?.name || "";
 // L'action d'une articulation en mots : « flexion du coude », « rétraction des omoplates »

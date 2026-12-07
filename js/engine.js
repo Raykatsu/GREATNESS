@@ -6,6 +6,7 @@ import { warmupSets, warmupText } from "./warmup.js";
 import { state, e1rm, lastPerformance, exerciseHistory } from "./store.js";
 import { recovery, exerciseReady, programStrain } from "./recovery.js";
 import { goalFix } from "./goals.js";
+import { BLOCKED_TIP } from "./kinesio.js";
 
 const round = (v, step) => Math.max(0, Math.round(v / step) * step);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -49,6 +50,9 @@ export function progressionOf(item) {
     if (last?.next > 0) return { weight: last.next, goal: min, move: "coach", why: `Charge fixée par ton coach : ${kg(last.next)}.` };
     if (!last) return { weight: item.weight, goal: mid, move: "first", why: "Première fois : charge de départ prudente. Note ton ressenti, j'ajuste dès la 2e série." };
     const w0 = last.weight || item.weight, rpe = last.rpe;
+    // à la maison, pas d'haltère plus lourd : déjà en haut de la fourchette deux séances de suite à la même charge →
+    // on progresse autrement (tempo, pause en étirement, amplitude, densité)
+    if (last.reps >= max && blockedAtHome(item.id, max)) return { weight: w0, goal: max, move: "same", blocked: true, why: BLOCKED_TIP };
     if (last.reps >= max) {
       const k = rpe != null && rpe <= 7 ? 2 : 1;
       return { weight: w0 + k * step, goal: min, move: "up", why: k === 2
@@ -66,7 +70,15 @@ export function progressionOf(item) {
   const goal = clamp(last.reps + (last.reps >= mid ? step : 0), min, cap);
   const harder = last.reps >= cap && HARDER[item.id] && EXERCISES[HARDER[item.id]] ? HARDER[item.id] : null;
   if (harder) return { weight: 0, goal: cap, move: "same", harder, why: `Tu dépasses ${cap} ${unit} : passe à « ${EXERCISES[harder].name} » pour continuer à progresser.` };
+  if (last.reps >= cap && meta.type === "bw") return { weight: 0, goal: cap, move: "same", blocked: true, why: BLOCKED_TIP };
   return { weight: 0, goal, move: goal > last.reps ? "up" : "same", why: goal > last.reps ? `${last.reps} ${unit} la dernière fois : vise ${goal} ${unit}.` : `Refais ${goal} ${unit}, plus propre.` };
+}
+// Matériel de la maison (haltères, kettlebell, élastique) et charge qui ne monte plus : les 2 dernières séances en haut de
+// la fourchette, à la même charge
+function blockedAtHome(id, max) {
+  if (!["db", "home"].includes(state.profile?.equipment) || !["db", "kb", "band"].includes(EXERCISES[id]?.equip)) return false;
+  const h = exerciseHistory(id).slice(-2);
+  return h.length === 2 && h[0].top.weight === h[1].top.weight && h.every(x => x.top.reps >= max);
 }
 // Charge / objectif de départ à partir de l'historique (double progression).
 const startingTarget = item => { const p = progressionOf(item); return { weight: p.weight, goal: p.goal }; };

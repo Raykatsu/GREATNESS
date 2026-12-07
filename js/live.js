@@ -9,7 +9,7 @@ import { nativeRestLive, nativeWidget, isNative, nativeHeartRate, nativeSaveWork
 import { workoutKind, activeKcal, coveredBy } from "./workoutlog.js";
 import { liveHr, hrStats } from "./heart.js";
 import { widgetData } from "./widgetdata.js";
-import { cycleInfo, isWorkout, todaysMission } from "./planner.js";
+import { cycleInfo, isWorkout, todaysMission, adaptOf } from "./planner.js";
 import { pickExercises, tipsHtml } from "./train.js";
 import { restTip, quickAnswer, expressPlan, postTips } from "./advice.js";
 import { defaultItem } from "./create.js";
@@ -183,7 +183,7 @@ function duoMine() {
 
 export function startLive(program, readiness, exit) {
   chain = null;
-  S = new Session(program, readiness, { deload: !program.free && cycleInfo().deload, light: !program.free && isWorkout(program) && todaysMission().light });
+  S = new Session(program, readiness, { deload: !program.free && (cycleInfo().deload || (isWorkout(program) && adaptOf().deload)), light: !program.free && isWorkout(program) && todaysMission().light });
   const rest = S.recoveryNote();
   begin(exit);
   const intro = S.intro();
