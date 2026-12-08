@@ -52,6 +52,15 @@ test("démos en 3D : le corps fait le mouvement, bascule 3D ↔ dessin", { timeo
   const box = sel => page.$eval(sel, e => { const r = e.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) }; });
   try {
     await signup(page, "demo3d", "1357");
+    // pour comprendre un échec : avertissements de la 3D et de WebGL (contexte perdu…) et chronologie de la 3D
+    const notes = [];
+    page.on("console", m => { const t = m.text(); if (/Démo 3D|WebGL|context/i.test(t) && !/GPU stall|software WebGL/.test(t)) notes.push(t.slice(0, 160)); });
+    await page.evaluate(() => {
+      window.__t3d = [];
+      new MutationObserver(ms => { for (const m of ms) if (m.target.classList?.contains("demo-stage")) window.__t3d.push(`${Math.round(performance.now())}:${m.target.classList.contains("is-3d") ? "3D" : "dessin"}`); })
+        .observe(document.body, { subtree: true, attributes: true, attributeFilter: ["class"] });
+    });
+    const why = async () => `chronologie ${(await page.evaluate(() => window.__t3d.slice(-8))).join(" ")} ; console : ${notes.join(" | ") || "rien"}`;
     for (const id of ["squat", "lateral", "db_fly"]) {
       await closeSheets(page);
       await page.evaluate(id => import("/js/demo.js").then(m => m.openDemo(id)), id);
@@ -62,8 +71,9 @@ test("démos en 3D : le corps fait le mouvement, bascule 3D ↔ dessin", { timeo
         assert.equal(await page.$eval(".demo-anim", e => getComputedStyle(e).visibility), "visible");
         continue;
       }
-      // la 3D se pose exactement sur le dessin, qui garde sa place (caché dessous)
-      assert.equal(await page.$eval(".demo-anim", e => getComputedStyle(e).visibility), "hidden");
+      // la 3D se pose exactement sur le dessin, qui garde sa place (caché dessous) : relevé d'un seul coup
+      const st = await page.evaluate(() => ({ is3d: !!document.querySelector(".demo-stage.is-3d"), anim: getComputedStyle(document.querySelector(".demo-anim")).visibility }));
+      assert.deepEqual(st, { is3d: true, anim: "hidden" }, `${id} : ${await why()}`);
       assert.equal(await page.$eval(".demo-3d", e => e.hidden), false);
       assert.deepEqual(await box(".demo-3d"), await box(".demo-anim"));
       assert.equal(await page.getAttribute("#dm-3dt", "aria-pressed"), "true");

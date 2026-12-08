@@ -2703,6 +2703,9 @@ button.mb:active { opacity: .6; }
 /* le dessin et la 3D occupent la même boîte : la 3D se pose par-dessus, sans décaler la page */
 .demo-box { position: relative; }
 .demo-anim { display: block; width: 100%; height: auto; aspect-ratio: 0.95; max-height: 50vh; margin: 0 auto; }
+/* le dessin disparaît d'un coup sous la 3D (fond transparent) : sans transition, même celle de 0,01 ms que la règle
+   « mouvements réduits » met partout et qui le laissait visible une image de plus */
+.demo-stage .demo-anim { transition: none; }
 .demo-stage.is-3d .demo-anim { visibility: hidden; }
 .demo-view { position: absolute; top: 10px; left: 10px; padding: 3px 9px; border-radius: 99px; background: rgba(0, 0, 0, .38); color: #fff; font-size: 12.5px; font-weight: 650; letter-spacing: .01em; }
 .demo-mus { display: grid; grid-template-columns: minmax(0, 150px) minmax(0, 1fr); gap: 12px; align-items: center; margin-top: 10px; padding: 10px 12px; border-radius: var(--r-md); background: var(--card-2); }

@@ -117,7 +117,7 @@ export function openDemo(id) {
     <h3 class="demo-h">Erreurs à éviter, et ce qu'elles coûtent</h3>${mistakesHtml(mistakesOf(id))}
     ${ex.alts?.length ? `<p class="small muted mt">Variante plus simple ou sans le matériel : ${ex.alts.filter(a => EXERCISES[a]).map(a => `<button class="link" data-demo="${esc(a)}">${esc(EXERCISES[a].name)}</button>`).join(", ")}.</p>` : ""}
     <p class="xs muted mt">Commence léger : la technique d'abord, la charge ensuite.</p>
-  </div>`, { z: 85, onClose: () => { closed = true; cancelAnimationFrame(raf); v3?.destroy(); } });
+  </div>`, { z: 85, onClose: () => release() });
   const svgEl = $(".demo-anim", sh.el), phase = $(".demo-phase", sh.el), stage = $(".demo-stage", sh.el);
   let cv = $(".demo-3d", sh.el);
   const draw = figure(svgEl, move, { big: true });
@@ -154,7 +154,7 @@ export function openDemo(id) {
   const lost = () => {
     console.warn("Démo 3D : contexte WebGL perdu" + (relost < 2 ? ", nouvel essai" : ""));
     v3 = null; show3d(false);
-    if (closed || !want3d) return;
+    if (closed || !want3d || !sh.el.isConnected) return;
     if (relost++ < 2) setTimeout(start3d, 300);
     else fail(Object.assign(new Error("contexte WebGL perdu"), { code: "lost" }));
   };
@@ -165,7 +165,7 @@ export function openDemo(id) {
     Promise.all([import("./body3d.js"), import("./demo3d.js")])
       .catch(e => { throw Object.assign(e instanceof Error ? e : new Error(String(e)), { code: "load" }); })
       .then(([b3, d3]) => b3.loadBody().then(body => {
-        if (closed || !want3d) return;
+        if (closed || !want3d || !sh.el.isConnected) return;
         const css = v => getComputedStyle(document.documentElement).getPropertyValue(v);
         const pm = new Set(mus.p || []), sm = new Set(mus.s || []);
         const cls = R ? roleClass(R) : m => (pm.has(m) ? "mus p" : sm.has(m) ? "mus s" : "mz");
@@ -194,8 +194,11 @@ export function openDemo(id) {
     const st = stageAt(c, fast);
     return st === "go" ? ["go", `1 · ${g.go}`] : st === "hold" ? ["hold", g.effort ? "Pause" : "Tiens la position"] : st === "back" ? ["back", `2 · ${g.back}`] : ["start", "Position de départ"];
   };
+  // démo fermée, ou retirée de la page sans passer par la fermeture (déconnexion…) : sa 3D rend la carte graphique
+  // (un contexte WebGL de trop fait perdre le plus ancien, celui de la démo affichée sur iPhone)
+  function release() { closed = true; cancelAnimationFrame(raf); v3?.destroy(); v3 = null; }
   function frame(now) {
-    if (closed || !sh.el.isConnected) return;
+    if (closed || !sh.el.isConnected) { if (!closed) release(); return; }
     const c = ((offset + (playing ? (now - t0) : 0) * speed) % cyc) / cyc, p = phaseAt(move, c, fast);
     const act = activation(stageAt(c, fast), p, move.loop, c);
     if (v3 && want3d) v3.draw(p, act);
