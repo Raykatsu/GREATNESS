@@ -267,3 +267,112 @@ test("matériel : la pile de plaques monte pendant l'effort, le banc tient sur s
   assert.ok(feet.length >= 2, "barres d'appui au sol");
   assert.ok(bench.filter(g => g.k === "box" && g.col === "frame" && g.c[1] > 0.1 && Math.abs(g.c[1] - Math.hypot(g.m[1], g.m[4], g.m[7]) / 2) < 1e-6).length >= 2, "montants qui touchent le sol");
 });
+
+/* ---------- Démos précises : ce que le modèle (aux proportions du sien) garde du dessin ---------- */
+const frames = id => Array.from({ length: 9 }, (_, i) => pose(id, i / 8));
+const mid3 = (a, b) => a.map((x, i) => (x + b[i]) / 2);
+const span = a => Math.max(...a) - Math.min(...a);
+
+test("démos précises : une prise d'une largeur donnée ne glisse pas sur la barre, serrée plus étroite que large", () => {
+  const W = {};
+  for (const id of ["bench", "close_grip", "ohp", "lat_pull", "pullup", "chinup", "close_pulldown", "upright_row"]) {
+    const w = frames(id).map(q => Math.abs(q.grip.r[0] - q.grip.l[0]));
+    W[id] = w[0];
+    assert.ok(span(w) < 0.01, `${id} : les poings glissent de ${span(w).toFixed(3)} m`);
+    assert.ok(Math.abs(w[0] - 2 * MOVES[id].gw * SCALE) < 0.02, `${id} : écart ${w[0].toFixed(3)} m`);
+  }
+  assert.ok(W.close_grip < W.bench - 0.15 && W.chinup < W.pullup - 0.15 && W.close_pulldown < 0.2, JSON.stringify(W));
+});
+
+test("démos précises : mains posées qui restent en place, doigts au sol, coudes et pieds au-dessus", () => {
+  for (const [id, slide] of [["pushup", 0.02], ["diamond", 0.05], ["pike", 0.05], ["down_dog", 0.035], ["mountain", 0.02], ["cat_cow", 0.035]]) {
+    const F = frames(id);
+    for (const s of ["r", "l"]) {
+      const h = R0.hands[s].hand, h0 = F[0].P[h];
+      F.forEach((q, i) => {
+        assert.ok(dist(q.P[h], h0) < slide, `${id} à ${i / 8} : la main ${s} glisse de ${dist(q.P[h], h0).toFixed(3)} m`);
+        assert.ok(Math.min(...q.tips[s].map(t => t[1])) < 0.025, `${id} à ${i / 8} : doigts ${s} en l'air`);
+        assert.ok(q.P[I["farm_" + s]][1] > 0.03, `${id} à ${i / 8} : coude ${s} dans le sol`);
+      });
+    }
+  }
+  // pompes diamant : les index se touchent au milieu, les pouces aussi
+  const dm = pose("diamond", 0.5), H = R0.hands;
+  assert.ok(dist(dm.tips.r[0], dm.tips.l[0]) < 0.03, "index qui se touchent");
+  assert.ok(dist(dm.tipOf(H.r.thumb[2]), dm.tipOf(H.l.thumb[2])) < 0.05, "pouces qui se touchent");
+  assert.ok(Math.abs(mid3(dm.tips.r[0], dm.tips.l[0])[0]) < 0.05, "sous le milieu de la poitrine");
+});
+
+test("démos précises : pieds et genoux posés comme sur le dessin, jamais dans le sol", () => {
+  for (const id of Object.keys(MOVES)) for (let i = 0; i <= 8; i += 2) {
+    const q = pose(id, i / 8);
+    for (const s of ["r", "l"]) {
+      assert.ok(q.P[I["shin_" + s]][1] > 0.04, `${id} à ${i / 8} : genou ${s} dans le sol (${q.P[I["shin_" + s]][1].toFixed(3)})`);
+      for (const p of q.sole(s)) assert.ok(p[1] > -0.01, `${id} à ${i / 8} : pied ${s} dans le sol (${p[1].toFixed(3)})`);
+    }
+  }
+  // bas de la fente : le genou arrière frôle le sol, la pointe du pied arrière y est posée
+  const lu = pose("lunge", 1);
+  assert.ok(lu.P[I.shin_l][1] < 0.1, `genou arrière à ${lu.P[I.shin_l][1].toFixed(3)} m`);
+  assert.ok(Math.abs(lu.sole("l")[1][1]) < 0.01, "pointe du pied arrière au sol");
+  // assis vus de face : bassin sur le siège (ou le sol), là où le dessin l'assoit ; pieds à plat au sol
+  for (const id of ["pec_deck", "lateral_machine", "russian_twist"]) {
+    const q = pose(id, 0.5);
+    assert.ok(Math.abs(q.P[I.pelvis][1] - q.J.pelvis[1]) < 0.01, `${id} : assis à ${q.P[I.pelvis][1].toFixed(3)} m`);
+    for (const s of ["r", "l"]) for (const p of q.sole(s)) assert.ok(Math.abs(p[1]) < 0.02, `${id} : pied ${s} à ${p[1].toFixed(3)} m du sol`);
+  }
+  // papillon : plantes des pieds jointes devant le bassin, les genoux descendent vers le sol
+  const b0 = pose("butterfly", 0), b1 = pose("butterfly", 1);
+  assert.ok(Math.abs(b0.P[I.foot_r][0] - b0.P[I.foot_l][0]) < 0.16 && b0.P[I.foot_r][2] > 0.08, "pieds joints devant le bassin");
+  assert.ok(b1.P[I.shin_r][1] < b0.P[I.shin_r][1] - 0.05, "les genoux descendent");
+});
+
+test("démos précises : suspendu à la barre, les poings ne la quittent pas, les pieds ne touchent pas le sol", () => {
+  for (const id of ["pullup", "chinup", "dead_hang", "hanging_raise"]) {
+    const F = frames(id), g0 = mid3(F[0].grip.r, F[0].grip.l);
+    for (const q of F) {
+      assert.ok(dist(mid3(q.grip.r, q.grip.l), g0) < 0.005, `${id} : la barre bouge`);
+      for (const s of ["r", "l"]) for (const p of q.sole(s)) assert.ok(p[1] > 0.03, `${id} : pied ${s} à ${p[1].toFixed(3)} m du sol`);
+    }
+    // la barre a monté pour ça : ses montants vont toujours du sol jusqu'à elle
+    const posts = gearOf(withGrip(id), R0, F[0], F[0].J).filter(g => g.k === "cyl" && g.col === "frame" && Math.abs(axisOf(g)[1]) > 0.99);
+    assert.ok(posts.some(g => Math.abs(g.c[1] - lenOf(g) / 2) < 0.01 && g.c[1] + lenOf(g) / 2 > g0[1] - 0.15), `${id} : montant du sol à la barre`);
+  }
+});
+
+test("démos précises : ce que le dessin ne montre pas (sumo, russian twist, tête qui tourne, Arnold, pec deck…)", () => {
+  const deg = 180 / Math.PI;
+  // soulevé de terre sumo : pieds très écartés, pointes ouvertes, à plat
+  const su = pose("sumo_deadlift", 0), dl = pose("deadlift", 0), wide = q => Math.abs(q.P[I.foot_r][0] - q.P[I.foot_l][0]);
+  assert.ok(wide(su) > wide(dl) + 0.3, `sumo : ${wide(su).toFixed(3)} m`);
+  for (const s of ["r", "l"]) {
+    const [h, t] = su.sole(s);
+    assert.ok(Math.atan2(Math.abs(t[0] - h[0]), t[2] - h[2]) * deg > 25, `sumo : pointe ${s} ouverte`);
+    for (const p of [h, t]) assert.ok(Math.abs(p[1]) < 0.015, `sumo : pied ${s} à plat`);
+  }
+  // russian twist (positions 3D propres) : assis sur les fesses, la ligne des épaules tourne d'un côté puis de l'autre
+  const tw = p => { const q = pose("russian_twist", p); return Math.atan2(q.P[I.uarm_l][2] - q.P[I.uarm_r][2], q.P[I.uarm_l][0] - q.P[I.uarm_r][0]) * deg; };
+  assert.ok(tw(0) < -25 && tw(0.5) > 25 && tw(1) < -25, `russian twist : ${tw(0).toFixed(0)}° / ${tw(0.5).toFixed(0)}°`);
+  assert.ok(pose("russian_twist", 0).P[I.pelvis][1] < 0.15, "assis au sol");
+  // rotation du cou : la tête regarde d'un côté puis de l'autre
+  const yaw = p => { const R = pose("neck_rot", p).R[I.head]; return Math.atan2(R[2], R[8]) * deg; };
+  assert.ok(yaw(0) < -45 && yaw(1) > 45, `tête : ${yaw(0).toFixed(0)}° → ${yaw(1).toFixed(0)}°`);
+  // développé Arnold : la prise tourne (paumes vers soi en bas, vers l'avant en haut)
+  const pr = p => R0.hands.r.sg * pose("arnold", p).tw.r * deg;
+  assert.ok(pr(1) - pr(0) > 120, `Arnold : ${pr(0).toFixed(0)}° → ${pr(1).toFixed(0)}°`);
+  // pec deck : coudes écartés au départ, qui se rejoignent devant la poitrine
+  const pd = p => { const q = pose("pec_deck", p); return [Math.abs(q.P[I.farm_r][0] - q.P[I.farm_l][0]), q.P[I.farm_r][2] - q.P[I.uarm_r][2]]; };
+  assert.ok(pd(0)[0] > 0.6 && pd(1)[0] < 0.25 && pd(1)[1] > 0.15, `pec deck : ${pd(0)} → ${pd(1)}`);
+  // oiseau : buste penché en avant
+  const rd = pose("rear_delt", 0), t = dir(rd.P[I.pelvis], rd.P[I.neck]);
+  assert.ok(Math.acos(t[1]) * deg > 45 && t[2] > 0.5, `oiseau : buste ${t.map(x => x.toFixed(2))}`);
+  // grenouille : genoux très écartés, au sol ; adductor rock : un genou au sol, l'autre jambe tendue sur le côté
+  const fr = pose("frog", 0.5), ar = pose("adductor_rock", 0.5);
+  assert.ok(Math.abs(fr.P[I.shin_r][0] - fr.P[I.shin_l][0]) > 0.7 && Math.max(fr.P[I.shin_r][1], fr.P[I.shin_l][1]) < 0.1, "grenouille");
+  assert.ok(Math.min(ar.P[I.shin_r][1], ar.P[I.shin_l][1]) < 0.1 && Math.max(ar.P[I.shin_r][1], ar.P[I.shin_l][1]) > 0.2, "adductor rock");
+  // Pallof : les deux poings sur la même poignée, poussée loin devant la poitrine
+  const pa0 = pose("pallof", 0), pa1 = pose("pallof", 1), front = q => mid3(q.grip.r, q.grip.l)[2] - q.P[I.chest][2];
+  assert.ok(dist(pa1.grip.r, pa1.grip.l) < 0.12 && front(pa1) > front(pa0) + 0.25, "Pallof");
+  // chaque exercice a sa propre démo, pas celle d'un autre
+  for (const [a, b] of [["chinup", "pullup"], ["close_grip", "bench"], ["close_pulldown", "lat_pull"], ["diamond", "pushup"]]) assert.notEqual(MOVES[a], MOVES[b], `${a} = ${b}`);
+});
