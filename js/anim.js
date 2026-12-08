@@ -1,6 +1,6 @@
-// Petites démos animées (mur des records…) : le même corps dessiné que la démo en grand (body.js).
-// Le SVG est construit une seule fois ; chaque image ne fait que mettre à jour des attributs,
-// et seules les animations visibles à l'écran tournent.
+// Petites démos animées (mur des records, minuteur d'intervalles…) : le même corps dessiné que la démo en grand
+// (body.js), remplacé par le corps anatomique en 3D dès qu'il est prêt (thumbs3d.js). Le SVG est construit une seule
+// fois ; chaque image ne fait que mettre à jour des attributs, et seules les animations visibles à l'écran tournent.
 import { EXERCISES } from "./data.js";
 import { figure } from "./body.js";
 import { moveOf, fastOf } from "./moves.js";
@@ -42,17 +42,14 @@ function loop(now) {
 const kick = () => { if (!raf && visible.size && !document.hidden) raf = requestAnimationFrame(loop); };
 if (typeof document !== "undefined") document.addEventListener("visibilitychange", kick);
 
-export function mountAnims(root = document) {
-  const els = [...root.querySelectorAll("svg[data-anim]")].filter(s => !s._draw);
-  if (!els.length) return;
-  for (const svg of els) {
-    svg._move = moveOf(svg.dataset.anim);
-    svg._fast = fastOf(svg.dataset.anim);
-    svg._draw = figure(svg, svg._move);
-    svg._draw(svg._move.loop ? 0.25 : 0.5);
-  }
+// Position montrée sans animation (réduire les animations) : le milieu du geste, ou d'une foulée
+const still = move => (move.loop ? 0.25 : 0.5);
+// La 3D seulement si on ne demande pas d'économiser les données (le corps 3D pèse ≈ 3 Mo, téléchargé une fois)
+const want3d = () => typeof WebGLRenderingContext !== "undefined" && !navigator.connection?.saveData;
+// Suivre une vignette : animée quand elle est à l'écran (immobile si l'on réduit les animations)
+function watch(el) {
   if (reduced()) return;
-  if (typeof IntersectionObserver !== "function") { els.forEach(s => visible.add(s)); kick(); return; }
+  if (typeof IntersectionObserver !== "function") { visible.add(el); kick(); return; }
   io ||= new IntersectionObserver(entries => {
     for (const e of entries) {
       if (e.isIntersecting && e.target.isConnected) visible.add(e.target);
@@ -60,5 +57,29 @@ export function mountAnims(root = document) {
     }
     kick();
   });
-  els.forEach(s => io.observe(s));
+  io.observe(el);
+}
+
+export function mountAnims(root = document) {
+  const els = [...root.querySelectorAll("svg[data-anim]")].filter(s => !s._draw);
+  if (!els.length) return;
+  for (const svg of els) {
+    svg._move = moveOf(svg.dataset.anim);
+    svg._fast = fastOf(svg.dataset.anim);
+    svg._draw = figure(svg, svg._move);
+    svg._draw(still(svg._move));
+    watch(svg);
+  }
+  // le corps anatomique en 3D prend la place du dessin (thumbs3d.js) ; sinon le dessin reste
+  if (want3d()) import("./thumbs3d.js").then(m => m.upgrade(els)).catch(e => console.warn("Vignettes 3D :", e?.message || e));
+}
+
+// Une vignette prend la place d'une autre, pour le même mouvement (la 3D à la place du dessin, ou l'inverse) : même
+// place dans la page, montrée tout de suite, puis animée comme l'autre
+export function swapAnim(from, to) {
+  to._move ??= from._move; to._fast ??= from._fast;
+  if (from.isConnected) from.replaceWith(to);
+  visible.delete(from); io?.unobserve(from);
+  to._draw(still(to._move));
+  watch(to);
 }
