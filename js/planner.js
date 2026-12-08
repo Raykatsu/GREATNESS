@@ -157,21 +157,24 @@ export function weekSessions(plan = weekPlanNow(), { volume = true } = {}) {
 }
 // Séries effectives par muscle sur la semaine (un muscle qui aide compte pour moitié) et nombre de séances qui le font
 // travailler (au moins 1,5 série effective, kinesio.HIT)
+// direct : les séries où le muscle est le principal (sans le soutien)
 export function weekLoad(plan = weekPlanNow(), opts) {
-  const sets = {}, freq = {};
+  const sets = {}, freq = {}, direct = {};
   for (const { program } of weekSessions(plan, opts)) {
     for (const [m, n] of Object.entries(effectiveSets(program.exercises))) { sets[m] = (sets[m] || 0) + n; if (n >= HIT) freq[m] = (freq[m] || 0) + 1; }
+    for (const [m, n] of Object.entries(effectiveSets(program.exercises, { support: false }))) direct[m] = (direct[m] || 0) + n;
   }
   for (const m in sets) sets[m] = Math.round(sets[m] * 10) / 10;
-  return { sets, freq };
+  return { sets, freq, direct };
 }
 // Le volume de la semaine : les séries de chaque exercice (programmes de l'app seulement ; tes séances perso et les
 // programmes célèbres ne sont jamais réécrits) pour que chaque muscle principal tombe dans la fourchette de ton niveau
 // (kinesio.VOLUME) : une série de plus là où un muscle manque, une de moins là où il déborde (d'abord sur les isolations ;
 // plancher 3 séries pour les 2 mouvements principaux, 2 ailleurs ; plafond 5) ; un muscle encore sous sa fourchette
 // reçoit un exercice d'isolation (choisi comme generateSession) dans la séance la plus courte qui travaille son groupe.
-// Jamais une séance au-delà de sa durée + 15 min. Un muscle très sollicité en soutien (les épaules dans les développés
-// et les tirages) peut rester au-dessus : son travail direct est alors au plancher.
+// Jamais une séance au-delà de sa durée + 15 min. Un muscle peut rester au-dessus : très sollicité en soutien (les
+// épaules dans les développés et les tirages), ou quand le plancher suffit à dépasser (5-6 séances, fourchette débutant) ;
+// « Pourquoi ce programme ? » (kinesio-ui.js) dit lequel des deux.
 // → { programme : { sets : [séries par exercice], add : [exercices ajoutés] } }
 const GROUP_OF_MUSCLE = { pecs: "pecs", lats: "dos", delts: "epaules", quads: "jambes", hams: "jambes", glutes: "fessiers" };
 let volMemo = { key: "", val: {} };

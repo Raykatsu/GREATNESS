@@ -120,13 +120,20 @@ export function programWhy(now = new Date()) {
   const ids = Object.values(plan).filter(id => isWorkout(getProgram(id))).map(String);
   if (!ids.length) return [];
   const split = splitName(ids), why = SPLIT_WHY.find(([re]) => re.test(split))?.[1];
-  const { sets, freq } = weekLoad(plan), t = volumeTarget(), days = ids.length;
+  const { sets, freq, direct } = weekLoad(plan), t = volumeTarget(), days = ids.length;
   const lines = [st.kind === "manual"
     ? `Ta semaine, réglée à la main : ${split.toLowerCase()} sur ${days} jour${days > 1 ? "s" : ""}. Je la garde telle quelle.`
     : `${split} sur ${days} jour${days > 1 ? "s" : ""}${why ? ` : ${why}` : ""}.`];
   lines.push(`Chaque muscle principal par semaine : ${MAIN_MUSCLES.map(m => `${MUSCLES[m].toLowerCase()} ${freq[m] || 0} fois`).join(", ")} (repère : ${FREQUENCY[0]} à ${FREQUENCY[1]}).`);
-  const over = MAIN_MUSCLES.filter(m => (sets[m] || 0) > t[1]);
-  lines.push(`Séries par muscle : ${MAIN_MUSCLES.map(m => `${MUSCLES[m].toLowerCase()} ${dec(sets[m] || 0)}`).join(", ")} ; repère ${LEVEL[state.profile?.experience] || "intermédiaire"} : ${t[0]} à ${t[1]}.${over.length ? ` Au-dessus du repère : ${over.map(m => MUSCLES[m].toLowerCase()).join(" et ")}, ${over.length > 1 ? "des muscles qui aident" : "un muscle qui aide"} dans les gros mouvements ; le travail direct y est au minimum.` : ""}`);
+  // ce qui dépasse, honnêtement : le soutien (compté pour moitié) quand le travail direct reste dans le repère ; sinon le
+  // minimum de séries par exercice ou un autre muscle qui manquerait (planner.volumePlan) ; séances perso non réécrites
+  const over = MAIN_MUSCLES.filter(m => (sets[m] || 0) > t[1]), nm = m => MUSCLES[m].toLowerCase();
+  const list = ms => (ms.length > 1 ? `${ms.slice(0, -1).map(nm).join(", ")} et ${nm(ms.at(-1))}` : nm(ms[0]));
+  const helped = over.filter(m => (direct[m] || 0) <= t[1]), often = over.filter(m => !helped.includes(m));
+  const kept = ids.some(id => { const p = getProgram(id); return p?.cat === "custom" || p?.classic; });
+  const overTxt = !over.length ? "" : ` Au-dessus du repère : ${[helped.length ? `${list(helped)}, qui aident aussi dans les gros mouvements (leur travail direct reste dans le repère)` : "",
+    often.length ? list(often) : ""].filter(Boolean).join(" ; ")}.${often.length ? " Je ne retire pas de séries sous le minimum par exercice (2 à 3), ni quand ça ferait manquer un autre muscle." : ""}${kept ? " Tes séances perso et les programmes célèbres gardent leurs séries." : ""}${often.length && days >= 5 && state.profile?.experience === "debutant" ? " En débutant, 3 à 4 séances par semaine suffisent pour progresser." : ""}`;
+  lines.push(`Séries par muscle : ${MAIN_MUSCLES.map(m => `${nm(m)} ${dec(sets[m] || 0)}`).join(", ")} ; repère ${LEVEL[state.profile?.experience] || "intermédiaire"} : ${t[0]} à ${t[1]}.${overTxt}`);
   const c = cycleInfo(now.getTime());
   lines.push(c.block ? `Semaine ${c.pos} sur 7 du cycle, bloc ${BLOCKS[c.block].name} : ${BLOCKS[c.block].text.toLowerCase()} ${c.deload ? "C'est la semaine allégée." : `Semaine allégée dans ${c.next} semaine${c.next > 1 ? "s" : ""}.`}`
     : "Pas de cycle en cours : prévois une semaine plus légère toutes les 4 à 8 semaines.");

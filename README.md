@@ -23,7 +23,7 @@ App d'entraînement avec **un coach animé** à choisir parmi **37 personnages o
 ## Découvrir GREATNESS (le guide des nouveaux)
 
 - **Carte « Bien démarrer »** sur l'Accueil des comptes récents : cinq premières étapes (première séance, démo d'un exercice, un repas noté, une question au coach, les rappels), cochées d'après ce que l'utilisateur fait vraiment ; masquable, et fêtée une fois tout fait.
-- **Le guide** (Moi → Réglages → Découvrir GREATNESS, ou le bouton **?** en haut de chaque onglet, qui l'ouvre sur cet onglet) : 79 fonctions rangées par partie (Accueil, Séances, En séance, Créer, Repas, Coach, Progrès, Amis, Réglages), chacune expliquée en deux phrases avec l'endroit où la trouver. **Essayer** ouvre la fonction (manuel, corps 3D, minuteur, démo…) ; **Me montrer où** ouvre l'écran et fait briller l'élément quelques secondes. Recherche tolérante (« scanner », « 3D », « Face ID »), compteur des fonctions découvertes, gardé sur le compte et réuni entre appareils.
+- **Le guide** (Moi → Réglages → Découvrir GREATNESS, ou le bouton **?** en haut de chaque onglet, qui l'ouvre sur cet onglet) : 85 fonctions rangées par partie (Accueil, Séances, En séance, Créer, Repas, Coach, Progrès, Amis, Réglages), chacune expliquée en deux phrases avec l'endroit où la trouver. **Essayer** ouvre la fonction (manuel, corps 3D, minuteur, démo…) ; **Me montrer où** ouvre l'écran et fait briller l'élément quelques secondes. Recherche tolérante (« scanner », « 3D », « Face ID »), compteur des fonctions découvertes, gardé sur le compte et réuni entre appareils.
 - Le coach y renvoie (« comment marche l'app ? », « ce que tu peux faire pour moi ») et la visite guidée lui laisse la place s'il s'ouvre. Données : `js/guide-data.js` (testées : chaque bouton mène à un écran ou une fonction qui existe) ; affichage : `js/guide.js`.
 
 ## Surcharge progressive expliquée
@@ -33,12 +33,76 @@ D'une séance à l'autre, chaque exercice progresse tout seul (`progressionOf` d
 série de la dernière fois (facile : on monte de deux crans ; à fond : on consolide ; sous la fourchette : on allège).
 Au poids du corps, on ajoute des reps (des secondes), puis l'app propose une variante plus dure (pompes → pompes pieds
 surélevés → pompes diamant, rowing inversé → tractions supination → tractions…). Le plateau (3 séances sans progrès)
-et les muscles pas encore remis passent avant.
+et les muscles pas encore remis passent avant ; un 1RM estimé (ressenti compris) en baisse de 4 % ou plus sur tes
+dernières séances fait garder la charge : on consolide avant de remonter.
 - **Aperçu de la séance** : la charge vraiment prévue d'après ton historique, avec la raison (« Haut de la fourchette
   atteint (10 reps) : +2,5 kg, on repart à 6 reps »).
-- **En séance** : la même raison sous « Dernière fois », avant la première série.
+- **En séance** : la même raison sous « Dernière fois », avant la première série ; ensuite, celle du dernier ajustement.
 - **Fin de séance** : « La prochaine fois », la cible de chaque exercice fait.
 - **Tes muscles du jour** (fin de séance) : les muscles travaillés éclairés sur la planche (rouge : très sollicité, à partir de 3 séries ; orange : sollicité ; un muscle qui aide compte pour ½ série), puis le corps 3D qui tourne tout seul quand l'appareil le permet (pas avec « réduire les animations » ni en économie de données). Le toucher ouvre la vue 3D plein écran, à faire tourner au doigt.
+
+### En séance, série après série
+
+La séance s'ajuste à ce que tu fais vraiment (`js/autoreg.js`, appelé par `logSet` dans `js/engine.js`). Après chaque
+série :
+- **Le ressenti dit ce qu'il restait** : 8 = 2 reps en réserve, 9 = 1, 10 = aucune (4 au plus : au-delà, le ressenti
+  n'est plus fiable). Avec la charge et les reps, l'app estime ton maximum du moment (1RM estimé, formule d'Epley,
+  réserve comprise), lissé avec l'estimation de la série d'avant.
+- **La série suivante vise l'objectif au ressenti prévu** : la cible à la première série, puis +0,5 par série (+1 au
+  plus), jamais l'échec (9 au plus sur les gros mouvements). Si l'objectif tient à la même charge, ce sont les reps qui
+  bougent (« Une rep de plus », « Même charge, vise 8 reps : la fatigue te coûte environ 1 rep par série ») ; sinon la
+  charge change, de +5 kg au plus d'un coup et de −15 % au plus. Exemple : « 10 reps à ressenti 6 : au moins 4 reps en
+  réserve. Prochaine série à 65 kg × 10, pour un ressenti autour de 8. »
+- **Ta fatigue, apprise sur tes séances** : ce que tu perds d'habitude d'une série à l'autre sur cet exercice (sinon
+  sur tes autres exercices du même type, sinon un repère : 2,5 % de capacité par série en charge, 7 % au poids du corps,
+  8 % en gainage), prudent tant qu'il y a peu de séries ; avec assez de données, le coach précise « d'après tes séances ».
+- **Poids du corps et gainage** : l'objectif de reps (de secondes) suit la marge de la même façon.
+- **Règles** : à la limite (ressenti 9,5 ou plus), jamais plus lourd, et un peu plus de repos ; charge imposée (semaine
+  test, objectif chiffré) : elle peut baisser, jamais monter ; programmes célèbres, montées en charge prescrites,
+  mobilité et étirements : inchangés ; rien à régler après la dernière série d'un exercice. Avec ta clé Claude, l'IA
+  reçoit la décision du moteur et sa raison, et l'app lui applique les mêmes règles.
+- **La raison reste affichée** sous l'exercice (↑ ↓ →), sans doublon avec le message du coach ; « Trop facile » ou
+  « Trop dur » demandés au coach la remplacent ; « Annuler » remet la charge, les reps et la raison d'avant.
+
+## Le coach raisonne comme un kinésiologue
+
+Une seule source, `js/kinesio.js` (hors ligne, testée dans Node), pour l'anatomie fonctionnelle et les repères de
+programmation : le moteur, les écrans et les IA s'en servent tous.
+- **Les infos dans l'app** : la fiche de chacun des 17 muscles de la planche (origine, insertion, fonctions, portions
+  et l'exercice qui vise chacune, positions étirée et raccourcie, tes séries de la semaine), dans le Manuel et depuis le
+  corps 3D ; la démo de chaque exercice (mouvement articulaire en concentrique et en excentrique, plan, profil de
+  résistance, stabilité, articulations sollicitées, erreurs fréquentes et leur conséquence) ; les chapitres
+  « Comprendre le mouvement » et « Programmer l'entraînement » du Manuel, reliés à tes données.
+- **Choisir les exercices** (Créer, séances du coach et de l'IA, rattrapage) : un score couvre les fonctions de chaque
+  muscle (pecs : une poussée à plat et une inclinée ou un écarté ; dos : un tirage vertical et un horizontal ; jambes :
+  un dominant genou et un dominant hanche ; bras : une position étirée et une raccourcie ; épaules : l'avant, le milieu,
+  l'arrière), sans doublon (même mouvement, même portion, même profil de résistance), dans l'ordre (gros mouvements
+  libres d'abord, abdos à la fin), selon l'objectif, le matériel, la récupération, les muscles en retard et les zones
+  sensibles (la variante qui ménage la zone, pas seulement un conseil).
+- **Construire la semaine** : 2-3 jours en full body, 4 en haut / bas, 5 en PPL + haut / bas, 6 en PPL ×2 ; dès
+  3 jours, chaque muscle principal travaille au moins 2 fois. Les séries visent la fourchette du niveau (10-12, 12-16 ou
+  16-20 séries effectives par muscle et par semaine, un muscle qui aide comptant pour moitié). Superséries agoniste /
+  antagoniste quand le temps est court ; semaine allégée plus tôt quand deux signaux s'accumulent (stagnation, forme
+  basse, pic de charge) ; techniques d'intensité réservées aux intermédiaires et avancés, jamais sur un gros mouvement.
+- **Une limite assumée** : certains muscles dépassent la fourchette. Les épaules (souvent aussi les fessiers ou les
+  ischios) travaillent en soutien dans les développés, les tirages, les squats et les soulevés de terre : leur compte
+  dépasse alors que leur travail direct reste dans le repère. À 5 ou 6 séances par semaine, surtout en débutant
+  (fourchette plus basse), le minimum de séries par exercice (2 à 3) suffit à dépasser : l'app ne descend pas en
+  dessous, ni quand ça ferait manquer un autre muscle, et rappelle aux débutants que 3 à 4 séances suffisent. La carte
+  « Pourquoi ce programme ? » dit lequel des deux cas s'applique.
+- **Adapter la séance** : une douleur se signale en un geste (la zone) ; l'exercice s'arrête, la zone est retenue
+  (effaçable) et le remplaçant garde le muscle et la fonction en épargnant la zone. Jamais de diagnostic : « parles-en à
+  un professionnel si ça dure ». « Remplacer » classe les alternatives (même fonction d'abord) et dit ce que chacune
+  garde et change. Tes séances perso ne sont jamais réécrites sans ton accord (« Remplacer » ou « Garder le mien ») et
+  les programmes célèbres jamais touchés.
+- **Savoir l'expliquer** : une phrase par exercice (« Développé incliné barre : vise le haut des pecs (faisceau
+  claviculaire), que le couché touche peu. »), « Pourquoi ? » sur chaque exercice de l'aperçu, « Pourquoi ce
+  programme ? » à l'accueil (répartition, fréquence et séries par muscle face aux repères, bloc du cycle).
+- **Les IA raisonnent pareil** : Claude (ta clé), le modèle sur l'appareil et l'IA en ligne reçoivent la même règle
+  (justifier chaque exercice choisi, remplacé ou retiré par la fonction du muscle, et respecter les zones sensibles) et
+  le même résumé (zones sensibles, fréquence et séries par muscle, bloc du cycle, fonctions du jour). Les séances
+  qu'elles créent passent par les mêmes règles (zone ménagée, doublons retirés, ordre). Hors ligne, le moteur local
+  décide seul.
 
 ## Comptes
 
@@ -372,7 +436,7 @@ Moi → **Amis**  : ajouter un ami par son pseudo, classement de la semaine (vol
 
 ```bash
 npm install
-npm test               # moteur, coach, voix, fusion, compteur et posture, vitesse de barre, records, duels, ligues, objectifs, minuteur, planning, nutrition, objectif ajusté au jour le jour et onglet « Comprendre », plans de repas, musique (sources, couleurs des pochettes, mannequin qui danse), Apple Santé, import/export, notifications, mode histoire, plantages, préchargement, Face ID, carte à partager, SQL (PGlite)
+npm test               # moteur, coach, voix, fusion, compteur et posture, vitesse de barre, records, duels, ligues, objectifs, minuteur, planning, nutrition, objectif ajusté au jour le jour et onglet « Comprendre », plans de repas, musique (sources, couleurs des pochettes, mannequin qui danse), Apple Santé, import/export, notifications, mode histoire, plantages, préchargement, Face ID, carte à partager, SQL (PGlite), kinésiologie (choix des exercices, semaine, séance adaptée, explications, IA), autorégulation série après série
 npx playwright install chromium
 npm run test:browser   # l'app dans un iPhone simulé : parcours complet, compte en ligne, accessibilité, programmes célèbres, coach vocal
 ```
@@ -399,6 +463,9 @@ js/coach.js       chat avec le coach
 js/mascot.js      coach animé (déplacements, poses, bulles)
 js/chars/         les 37 personnages (kit.js : le générateur de dessins ; base.js : Alex, le coach par défaut)
 js/engine.js      moteur de coaching temps réel
+js/autoreg.js     autorégulation : la série suivante d'après la réserve (ressenti), le 1RM estimé et ta fatigue habituelle
+js/kinesio.js     kinésiologie : muscles, mouvements, exercices, repères ; choix, ordre et remplaçants des exercices
+js/kinesio-ui.js  fiches des muscles, chapitres du Manuel, « Pourquoi ? » et « Pourquoi ce programme ? »
 js/brain.js       réponses et débriefs du coach (gratuit, hors ligne)
 js/planner.js     programme de la semaine, adaptation à l'objectif
 js/balance.js     équilibre musculaire (séries par muscle) et charge d'entraînement (semaine / 4 précédentes)

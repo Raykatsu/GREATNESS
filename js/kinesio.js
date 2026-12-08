@@ -542,13 +542,14 @@ export function likelyZone(id) {
 /* ---------- Volume et fréquence : séries effectives par muscle ---------- */
 // Séries effectives d'une liste d'exercices ({ id, sets }) : 1 par série pour les muscles principaux, ½ pour ceux qui
 // aident (comme weeklySets) ; les étirements ne comptent pas
-export function effectiveSets(items = []) {
+// support : false → le travail direct seulement (muscle principal de l'exercice)
+export function effectiveSets(items = [], { support = true } = {}) {
   const out = {};
   for (const it of items) {
     if (!isStrength(it.id)) continue;
     const mus = moveOf(it.id).mus || {}, n = it.sets || 0;
     for (const m of mus.p || []) out[m] = (out[m] || 0) + n;
-    for (const m of mus.s || []) out[m] = (out[m] || 0) + n * 0.5;
+    if (support) for (const m of mus.s || []) out[m] = (out[m] || 0) + n * 0.5;
   }
   return out;
 }

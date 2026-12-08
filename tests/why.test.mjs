@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 const { PROGRAMS, EXERCISES } = await import("../js/data.js");
 const { setUser, state } = await import("../js/store.js");
 const { Session } = await import("../js/engine.js");
-const { generateWeekPlan } = await import("../js/planner.js");
+const { generateWeekPlan, weekLoad } = await import("../js/planner.js");
 const { bioOf, bioSpoken, isStrength, fnName, FN_NAME, orderReason } = await import("../js/kinesio.js");
 const { whyLines, programWhy, programWhyHtml, exerciseFiche } = await import("../js/kinesio-ui.js");
 const { quip } = await import("../js/banter.js");
@@ -88,4 +88,30 @@ test("« Pourquoi ce programme ? » : split, fréquence, séries contre le repè
   // sans cycle : le repère du délestage
   state.cycleStart = null;
   assert.match(programWhy().at(-1), /toutes les 4 à 8 semaines/);
+});
+
+test("« Pourquoi ce programme ? » : ce qui dépasse le repère, dit honnêtement (soutien ou minimum de séries)", () => {
+  const over = line => (line.match(/Au-dessus du repère : (.*?)\./)?.[1] || "");
+  // 4 jours, intermédiaire : les épaules dépassent par le soutien seulement (leur travail direct reste dans le repère)
+  setUser("why5", { profile: { days: 4, equipment: "gym", experience: "intermediaire", goal: "muscle" } });
+  state.weekPlan = generateWeekPlan();
+  let { sets, direct } = weekLoad(state.weekPlan);
+  assert.ok(sets.delts > 16 && direct.delts <= 16, `${sets.delts} / ${direct.delts}`);
+  const a = programWhy()[2];
+  assert.match(a, /Au-dessus du repère : épaules, qui aident aussi dans les gros mouvements \(leur travail direct reste dans le repère\)\.$/);
+  // 6 jours en débutant : le minimum de séries par exercice suffit à dépasser, et le coach le dit
+  setUser("why6", { profile: { days: 6, equipment: "gym", experience: "debutant", goal: "muscle" } });
+  state.weekPlan = generateWeekPlan();
+  ({ sets, direct } = weekLoad(state.weekPlan));
+  const b = programWhy()[2];
+  assert.match(b, /Je ne retire pas de séries sous le minimum par exercice \(2 à 3\), ni quand ça ferait manquer un autre muscle\./);
+  assert.match(b, /En débutant, 3 à 4 séances par semaine suffisent pour progresser\.$/);
+  assert.match(over(b), /, [a-zé]+ et [a-zé]+$/, "« a, b et c »");
+  assert.ok(clean(b), b);
+  // chaque muscle annoncé en soutien a vraiment son travail direct dans le repère ; les autres le dépassent seuls
+  const [helped = "", often = ""] = over(b).split(" ; ");
+  const names = { pectoraux: "pecs", dorsaux: "lats", épaules: "delts", quadriceps: "quads", ischios: "hams", fessiers: "glutes" };
+  const ms = txt => txt.replace(/, qui aident.*$/, "").split(/, | et /).map(x => names[x]).filter(Boolean);
+  for (const m of ms(helped.includes("qui aident") ? helped : "")) assert.ok(direct[m] <= 12, `${m} ${direct[m]}`);
+  for (const m of ms(helped.includes("qui aident") ? often : helped)) assert.ok(direct[m] > 12, `${m} ${direct[m]}`);
 });
