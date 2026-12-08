@@ -92,6 +92,23 @@ export const isTop = move => move.label === "Vue de dessus";
 // Un seul objet tenu à deux mains (kettlebell, haltère tenu par le disque) : les mains se rejoignent au milieu
 const holdsTwoHanded = move => (move.gear || []).some(g => (g.k === "kb" && g.rel == null) || (g.k === "db" && g.r));
 const HOLD_W = 2.2; // demi-écart des mains qui tiennent le même objet (unités du dessin, ≈ 4,5 cm)
+// Ce que le profil ne montre pas (propriétés du mouvement) : gw, demi-écart des mains (prise serrée, pompes diamant) ;
+// stance, demi-écart des chevilles (sumo : la jambe s'écarte autour de la hanche, le corps redescend pour garder les pieds
+// au sol) ; toeOut, pointes de pied ouvertes (degrés) ; handIn, mains tournées vers l'intérieur (pompes diamant).
+const rotZ = (o, v, a) => { const c = Math.cos(a), s = Math.sin(a), d = sub(v, o); return [o[0] + d[0] * c - d[1] * s, o[1] + d[0] * s + d[1] * c, v[2]]; };
+const rotY = (o, v, a) => { const c = Math.cos(a), s = Math.sin(a), d = sub(v, o); return [o[0] + d[0] * c + d[2] * s, v[1], o[2] - d[0] * s + d[2] * c]; };
+function widen(move, J) {
+  const anchor = { ankle: "ankle_r", toe: "toe_r", knee: "knee_r" }[J.at], y0 = anchor ? J[anchor][1] : 0;
+  for (const [s, sg] of [["r", -1], ["l", 1]]) {
+    const hip = J["hip_" + s], v = sub(J["ankle_" + s], hip), r = Math.hypot(v[0], v[1]);
+    const want = Math.asin(Math.min(1, Math.max(0, (move.stance * SCALE - sg * hip[0]) / Math.max(r, 1e-6)))), now = Math.atan2(sg * v[0], -v[1]);
+    if (move.stance && want > now) for (const k of ["knee_", "ankle_", "heel_", "toe_"]) J[k + s] = rotZ(hip, J[k + s], sg * (want - now));
+    if (move.toeOut) for (const k of ["heel_", "toe_"]) J[k + s] = rotY(J["ankle_" + s], J[k + s], sg * move.toeOut * RAD);
+  }
+  // pieds qui remontent en s'écartant : tout le corps redescend d'autant (le point d'appui reste au sol)
+  const dy = anchor ? y0 - J[anchor][1] : 0;
+  if (dy) for (const k of Object.keys(J)) if (Array.isArray(J[k]) && J[k].length === 3) J[k] = add(J[k], [0, dy, 0]);
+}
 function liftSide(move, p) {
   const j = solve(sample(move, p)), q = j.q, two = holdsTwoHanded(move);
   const W = (pt, lat) => [lat * SCALE, (FLOOR - pt[1]) * SCALE, (pt[0] - 50) * SCALE];
@@ -101,6 +118,10 @@ function liftSide(move, p) {
     const sl = sg * SH, u = d2(j.S, E), f = d2(E, Wr);
     let el = sl + sg * hyp(L.uarm, u), wl = el + sg * hyp(L.farm, f);
     if (two) { wl = sg * HOLD_W; el = sl + (wl - sl) * (u / Math.max(1e-6, u + f)); } // les mains se rejoignent
+    else if (move.gw) { // prise d'une largeur donnée : le coude reste au moins sur la ligne épaule-poignet (bras tendu)
+      wl = sg * move.gw; const on = sl + (wl - sl) * (u / Math.max(1e-6, u + f));
+      if (Math.abs(on) > Math.abs(el)) el = on;
+    }
     const hl = sg * HP, kl = hl + sg * hyp(L.thigh, d2(j.H, K)), al = kl + sg * hyp(L.shin, d2(K, A));
     const hd = dirA((k ? q.farm2 : q.farm) + ((k ? q.hand2 ?? q.hand : q.hand) || 0));
     Object.assign(J, {
@@ -109,13 +130,38 @@ function liftSide(move, p) {
     });
   }
   J.pelvis = W(j.H, 0); J.neck = W(j.S, 0); J.head = W(j.C, 0);
-  J.map = pt => W(pt, 0); // un point du dessin (matériel fixe), au milieu du corps
+  if (move.gw && !two) J.gw = move.gw * SCALE; // le transfert sur le modèle garde cet écart (voir retarget)
+  if (move.stance || move.toeOut) widen(move, J);
+  if (move.handIn) for (const [s, sg] of [["r", -1], ["l", 1]]) J["tip_" + s] = rotY(J["wrist_" + s], J["tip_" + s], -sg * move.handIn * RAD);
+  // suspendu à une barre au-dessus de la tête (tractions, dead hang, relevés de genoux) : les poings ne la quittent pas ;
+  // si elle monte (raise, voir retarget), ses montants s'allongent jusqu'au sol
+  const bar = q.at === "shoulder" && (move.gear || []).find(g => g.k === "bar" && g.y != null && g.y < j.S[1]);
+  if (bar) { J.at = "bar"; J.bar = W([bar.x, bar.y], 0); }
+  J.map = pt => { const w = W(pt, 0); return J.raise ? [w[0], w[1] * (1 + J.raise / J.bar[1]), w[2]] : w; }; // un point du dessin (matériel fixe), au milieu du corps
   J.j = j;
   return J;
 }
 // Face (ou dos) : le plan du dessin est le plan frontal ; les coudes et les genoux pliés avancent vers nous.
 // « Vue de dessus » : la même pose, couchée sur le dos (le devant du corps vers le haut).
 // move.pose(p) : une pose de face calculée à chaque instant (la danse, dance.js) au lieu des positions clés
+// Ce que le plan de face ne montre pas (body.js, FSTAND) : twist, rotation du haut du corps autour du buste (degrés, vers
+// la gauche du sportif), que chaque bras suit (twL, twR : 0 → 1) ; recline, buste penché en arrière autour des hanches ;
+// turn, la tête qui tourne.
+const rotAxis = (o, k, a, v) => add(o, mv(axisAngle(k, a), sub(v, o)));
+function turnUpper(J, q, back) {
+  const tw = (q.twist || 0) * RAD, rc = (q.recline || 0) * RAD;
+  if (!tw && !rc) return;
+  // couché sur le côté, le buste roule sur le sol : il tourne autour d'une ligne à mi-hauteur entre la colonne et le sol
+  const up = unit(sub(J.neck, J.pelvis)), o = Math.abs(up[1]) < 0.5 ? [J.pelvis[0], J.pelvis[1] / 2, J.pelvis[2]] : J.pelvis;
+  const lat = unit(sub(J.hip_l, J.hip_r));
+  const turn = (v, a) => rotAxis(o, up, a, v), lean = v => rotAxis(J.pelvis, lat, -rc, v);
+  for (const s of ["r", "l"]) {
+    const S = J["shoulder_" + s], S2 = turn(S, tw), a = tw * (q["tw" + ((s === "r") === !back ? "L" : "R")] ?? 1);
+    for (const k of ["elbow_", "wrist_", "tip_"]) J[k + s] = lean(add(S2, mv(axisAngle(up, a), sub(J[k + s], S))));
+    J["shoulder_" + s] = lean(S2);
+  }
+  J.neck = lean(turn(J.neck, tw)); J.head = lean(turn(J.head, tw));
+}
 function liftFront(move, p) {
   const top = isTop(move), q0 = move.pose ? { ...FSTAND, ...move.pose(p) } : sampleFront(move, p), q = top ? { ...q0, rot: 0 } : q0;
   const j = solveFront(q), a = (q.rot || 0) * RAD, [cx, cy] = j.P;
@@ -136,21 +182,35 @@ function liftFront(move, p) {
     });
   }
   J.pelvis = W(j.P); J.neck = W(j.S0); J.head = W(j.C);
+  // assis (cuisses vers nous) : posé par le bassin sur le siège ou le sol ; le dessin descend les pieds plus bas que le
+  // sol (perspective), le modèle les pose dessus (retarget). Debout : posé par les pieds.
+  J.seated = (J.knee_r[2] + J.knee_l[2]) / 2 > 0.15;
+  turnUpper(J, q, move.back);
+  J.turn = (q.turn || 0) * mx;
   J.map = pt => W(pt);
   // matériel fixe (tapis, siège, dossier, poulies) : il ne tourne pas avec le corps (planche latérale…)
   J.fixed = pt => [mx * (pt[0] - 50) * SCALE, (FLOOR - pt[1]) * SCALE, 0];
   J.j = j;
-  if (top) { // couché sur le dos : (x, y, z) → (x, z, -y) autour du bassin ; la tête part vers -z
-    const P0 = J.pelvis;
-    for (const k of Object.keys(J)) if (Array.isArray(J[k]) && J[k].length === 3) { const r = sub(J[k], P0); J[k] = [P0[0] + r[0], r[2], -r[1]]; }
+  if (top) { // couché sur le dos : (x, y, z) → (x, z, -y) autour du bassin ; la tête part vers -z ; sur un banc (coussin
+    // dessiné sous le buste) le bassin est à hauteur de banc, les pieds au sol ; sinon couché au sol (tapis)
+    const P0 = J.pelvis, h = (move.gear || []).some(g => g.k === "rect" && !(g.cls || "").includes("mat")) ? 0.53 : 0.1;
+    for (const k of Object.keys(J)) if (Array.isArray(J[k]) && J[k].length === 3) { const r = sub(J[k], P0); J[k] = [P0[0] + r[0], h + r[2], -r[1]]; }
     J.map = J.fixed = null;
   }
   return J;
 }
+// keys3d : positions clés propres à la 3D, quand le dessin triche pour montrer le geste à plat (russian twist : le buste
+// penché sur le côté dessine la rotation que la 3D fait vraiment)
+const K3 = new WeakMap();
+const keys3d = move => { if (!move.keys3d) return move; let m = K3.get(move); if (!m) K3.set(move, (m = { ...move, keys: move.keys3d })); return m; };
 export function lift(move, p) {
-  const J = move.view === "front" ? liftFront(move, p) : liftSide(move, p);
+  const m3 = keys3d(move), J = m3.view === "front" ? liftFront(m3, p) : liftSide(m3, p);
+  J.move = move;
   J.hands = handPlan(move, J);
   J.grip = move.grip || "over";
+  // aim3d : prise qui tourne pendant le mouvement (degrés de pronation au début et à la fin : 0 paume vers soi, 90 paumes
+  // face à face, 180 paume en avant ; développé Arnold)
+  if (move.aim3d) J.aim = (move.aim3d[0] + (move.aim3d[1] - move.aim3d[0]) * Math.max(0, Math.min(1, p))) * RAD;
   J.p = p; // avancement du geste (la pile de plaques monte avec)
   return J;
 }
@@ -220,13 +280,23 @@ export function handPlan(move, J) {
 // rig : os du modèle (body.json : n nom, p parent, h pivot, t bout, aim direction de visée au repos pour les pieds ;
 // ax axe de flexion des doigts et du pouce, ab / op écartement et opposition du pouce, pn normale de la paume).
 // src : le corps décodé (ou body.json) ; un tableau seul (ancien format) donne un squelette sans doigts.
+const SOLE0 = 0.007; // le dessous du pied, debout au repos (body.json)
+const KNEE_MIN = 0.045; // hauteur du centre du genou quand sa face touche le sol
 export function prepRig(src) {
   const rig = Array.isArray(src) ? src : src.rig;
   const I = Object.fromEntries(rig.map((b, i) => [b.n, i]));
   const dir = rig.map(b => unit(b.aim || sub(b.t, b.h)));
+  // pied : c'est la plante (à plat au repos) qui suit la ligne talon-orteils du dessin, pas l'axe arrière du talon →
+  // orteils (6° de pente : le pied posé à plat se relevait du bout) ; talon et bout des orteils au ras du sol
+  const sole = {};
+  for (const s of ["r", "l"]) {
+    const b = rig[I["foot_" + s]], d = dir[I["foot_" + s]];
+    dir[I["foot_" + s]] = unit([d[0], 0, d[2]]);
+    sole[s] = [[b.h[0], SOLE0, b.h[2] - 0.045], [b.t[0], SOLE0, b.t[2]]];
+  }
   const shoulderC = mid(rig[I.uarm_r].h, rig[I.uarm_l].h), pelvis = rig[I.pelvis].h;
   const R0 = { rig, I, dir, nb: rig.length, trunk: unit(sub(shoulderC, pelvis)), lat: unit(sub(rig[I.thigh_l].h, rig[I.thigh_r].h)),
-    clav: rig.map(b => (b.n.startsWith("clav") ? len(sub(b.t, b.h)) : 0)) };
+    clav: rig.map(b => (b.n.startsWith("clav") ? len(sub(b.t, b.h)) : 0)), sole };
   const fingers = !Array.isArray(src) && src.fingers;
   R0.frow = fingers ? src.frow ?? I.fing1_r : -1;
   R0.hands = fingers && I.fing1_r != null ? { r: handRest(R0, "r", fingers.r), l: handRest(R0, "l", fingers.l) } : null;
@@ -338,7 +408,7 @@ function settle(H, Rf, Rw) {
   let p = H.sg * tw; if (p < -Math.PI / 2) p += 2 * Math.PI;
   const pc = Math.max(PRON[0], Math.min(PRON[1], p)), tc = H.sg * pc;
   const swing = mm(tr(axisAngle(H.fa, tw)), Q); // le reste : flexion / inclinaison du poignet
-  return { Rh: mm(Rf, mm(axisAngle(H.fa, tc), swing)), tw: tc };
+  return { Rh: mm(Rf, mm(axisAngle(H.fa, tc), swing)), tw: tc, ex: p - pc }; // ex : ce que l'avant-bras n'a pas pu tourner
 }
 // Repère de la main (paume D, normale n) qui envoie (D, n) de repos sur (d, n2)
 const handFrame = (H, d, n2) => frame(H.D, H.n, d, n2);
@@ -351,6 +421,14 @@ function handPose(H, J, plan, Rf, Rt) {
     const hg = ang <= lim ? hd : mv(axisAngle(unit(cross(f, hd), [1, 0, 0]), lim), f);
     let A = plan.axis;
     if (!A) A = J.kind === "side" ? (J.grip === "neutral" ? unit(cross([1, 0, 0], f), [0, 0, 1]) : [1, 0, 0]) : mv(Rt, J.kind === "top" ? [0, 1, 0] : [0, 0, 1]);
+    const aim = J.aim ?? AIM[J.grip] ?? AIM.over;
+    if (J.aim != null && !plan.axis) { // prise qui tourne : l'axe neutre tourne autour de l'avant-bras, du côté qui donne la bonne pronation
+      const a0 = unit(sub(A, scl(f, dot(A, f))), A);
+      const cand = [1, -1].map(k => { const K = mv(axisAngle(f, k * (aim - AIM.neutral)), a0); return { K, d: Math.min(...[K, scl(K, -1)].map(K2 => {
+        let d = sub(hg, scl(K2, dot(hg, K2))); if (len(d) < 0.25) d = sub(f, scl(K2, dot(f, K2))); d = unit(d);
+        return Math.abs(pronOf(H, Rf, handFrame(H, d, cross(K2, d))) - aim); })) }; });
+      A = (cand[0].d <= cand[1].d ? cand[0] : cand[1]).K;
+    }
     // les deux sens de l'axe des jointures (prise pronation ou supination) : celui que l'avant-bras atteint, selon la prise
     const opts = [A, scl(A, -1)].map(K => {
       let d = sub(hg, scl(K, dot(hg, K)));
@@ -359,7 +437,6 @@ function handPose(H, J, plan, Rf, Rt) {
       return { Rw, p: pronOf(H, Rf, Rw) };
     });
     // le sens le plus proche de la prise voulue (sans saut d'une image à l'autre), ramené à ce que l'avant-bras peut faire
-    const aim = AIM[J.grip] ?? AIM.over;
     return settle(H, Rf, (Math.abs(opts[0].p - aim) <= Math.abs(opts[1].p - aim) ? opts[0] : opts[1]).Rw);
   }
   // détendue : avant-bras à mi-pronation, main dans la direction du dessin ; à plat : paume vers le sol, doigts vers l'avant
@@ -394,22 +471,54 @@ function bendNormal(d1, d2, fallback) {
 }
 export function retarget(R0, J) {
   const { rig, I, dir } = R0, nb = rig.length, R = new Array(nb).fill(ID), P = new Array(nb), tw = { r: 0, l: 0 }, curl = {};
-  // buste : bassin, ventre et poitrine d'un bloc, couchés ou penchés comme le dessin
-  const Rt = frame(R0.trunk, R0.lat, sub(mid(J.shoulder_r, J.shoulder_l), J.pelvis), sub(J.hip_l, J.hip_r));
-  R[I.pelvis] = R[I.abdomen] = Rt;
-  R[I.chest] = mm(Rt, axisAngle([1, 0, 0], topBend(J.spine) * 1.5 * RAD)); // dos rond : le haut s'enroule vers l'avant
+  // buste : bassin, ventre et poitrine couchés ou penchés comme le dessin ; la poitrine suit la ligne des épaules (buste
+  // qui tourne : russian twist, open book), le ventre partage la rotation
+  const up = sub(mid(J.shoulder_r, J.shoulder_l), J.pelvis);
+  const hl = unit(sub(J.hip_l, J.hip_r)), sl = unit(sub(J.shoulder_l, J.shoulder_r)), Rt = frame(R0.trunk, R0.lat, up, hl);
+  const Rc = dot(hl, sl) > 0.99999 ? Rt : frame(R0.trunk, R0.lat, up, sl);
+  R[I.pelvis] = Rt; R[I.abdomen] = Rc === Rt ? Rt : slerpR(Rt, Rc, 0.5);
+  R[I.chest] = mm(Rc, axisAngle([1, 0, 0], topBend(J.spine) * 1.5 * RAD)); // dos rond : le haut s'enroule vers l'avant
+  if (J.spine) { // sur le dessin, la courbe du dos garde les épaules sur la ligne hanche-épaule : le bassin bascule d'autant
+    const pA = add(rig[I.pelvis].h, mv(R[I.pelvis], sub(rig[I.abdomen].h, rig[I.pelvis].h))), pC = add(pA, mv(R[I.abdomen], sub(rig[I.chest].h, rig[I.abdomen].h)));
+    const sC = add(pC, mv(R[I.chest], sub(mid(rig[I.uarm_r].h, rig[I.uarm_l].h), rig[I.chest].h))), C = arc(unit(sub(sC, rig[I.pelvis].h)), unit(up));
+    for (const b of [I.pelvis, I.abdomen, I.chest]) R[b] = mm(C, R[b]);
+  }
   const toward = (b, target) => { const Rp = R[rig[b].p]; R[b] = mm(Rp, arc(dir[b], mv(tr(Rp), target))); };
   const headDir = sub(J.head, J.neck);
   toward(I.neck, headDir); toward(I.head, headDir);
+  if (J.turn) { // tête tournée (rotation du cou) : le cou en prend un tiers, la tête le reste
+    const k = unit(headDir), a = J.turn * 75 * RAD;
+    R[I.neck] = mm(axisAngle(k, a / 3), R[I.neck]); R[I.head] = mm(axisAngle(k, a), R[I.head]);
+  }
   // bras (directions u du bras, f de l'avant-bras) : le plan épaule-coude-poignet, tendu il plie vers l'avant du buste ;
   // puis la main (orientation et vrille de l'avant-bras), les doigts et le pouce
   const arm = (s, u, f) => {
-    const na = bendNormal(u, f, mv(R[I["clav_" + s]], [-1, 0, 0]));
-    R[I["uarm_" + s]] = frame(dir[I["uarm_" + s]], [-1, 0, 0], u, na);
-    R[I["farm_" + s]] = frame(dir[I["farm_" + s]], [-1, 0, 0], f, na);
+    const iu = I["uarm_" + s], ifa = I["farm_" + s], na = bendNormal(u, f, mv(R[I["clav_" + s]], [-1, 0, 0]));
+    const put = (u, f, na) => { R[iu] = frame(dir[iu], [-1, 0, 0], u, na); R[ifa] = frame(dir[ifa], [-1, 0, 0], f, na); };
+    put(u, f, na);
     const H = R0.hands?.[s];
     if (!H) return toward(I["hand_" + s], sub(J["tip_" + s], J["wrist_" + s]));
-    const plan = J.hands?.[s] || { mode: "free", planted: 0 }, hp = handPose(H, J, plan, R[I["farm_" + s]], Rt), cu = curlOf(H, plan);
+    const plan = J.hands?.[s] || { mode: "free", planted: 0 }, cu = curlOf(H, plan);
+    let hp = handPose(H, J, plan, R[ifa], Rt);
+    // main posée que l'avant-bras ne peut pas tourner jusque-là (pompes diamant : doigts vers l'intérieur, bras tendus) :
+    // l'épaule tourne le bras autour de la ligne épaule-poignet (la main ne bouge pas, le coude s'ouvre) pour le reste
+    if (plan.mode === "free" && plan.planted > 0.99 && Math.abs(hp.ex) > RAD) {
+      const w = unit(add(scl(u, len(sub(rig[ifa].h, rig[iu].h))), scl(f, len(sub(rig[H.hand].h, rig[ifa].h)))));
+      // bras tendu : pure rotation de l'épaule (jusqu'à 57°) ; bras plié, le coude se déplacerait : 14° au plus
+      const lim = 0.25 + 0.75 * smooth(0.85, 0.98, dot(u, f));
+      let best = { hp, Q: ID };
+      for (const k of [1, -1]) {
+        let phi = 0, c = { hp, Q: ID };
+        for (let it = 0; it < 4 && Math.abs(c.hp.ex) > RAD; it++) {
+          phi = Math.max(-lim, Math.min(lim, phi + k * Math.abs(c.hp.ex)));
+          const Q = axisAngle(w, phi);
+          put(mv(Q, u), mv(Q, f), mv(Q, na));
+          c = { hp: handPose(H, J, plan, R[ifa], Rt), Q };
+        }
+        if (Math.abs(c.hp.ex) < Math.abs(best.hp.ex) - 1e-6) best = c;
+      }
+      put(mv(best.Q, u), mv(best.Q, f), mv(best.Q, na)); hp = best.hp;
+    }
     R[H.hand] = hp.Rh; tw[s] = hp.tw; curl[s] = cu;
     let Rk = hp.Rh;
     H.rows.forEach((b, k) => { Rk = mm(Rk, axisAngle(H.ax[k], cu.th[k])); R[b] = Rk; });
@@ -446,16 +555,34 @@ export function retarget(R0, J) {
       place();
     }
   }
-  // le corps est posé là où le dessin le pose : chevilles, pointe de pied, genou, hanches, épaules ou poignet
+  // prise d'une largeur donnée (barre, poignée, mains posées au sol) : le modèle n'a pas les proportions du dessin, son
+  // poing glisserait sur la barre ; le bras se replace (épaule fixe, coude du même côté) pour garder l'écart tout du long
+  if (J.gw) for (const s of ["r", "l"]) {
+    const H = R0.hands?.[s], plan = J.hands?.[s];
+    if (!H || plan?.mode !== "grip" || plan.reach) continue; // mains posées : plus bas, une fois le corps posé
+    const sg = s === "r" ? -1 : 1, iu = I["uarm_" + s], ifa = I["farm_" + s], a = len(sub(rig[ifa].h, rig[iu].h)), b = len(sub(rig[H.hand].h, rig[ifa].h));
+    const mx = (P[I.uarm_r][0] + P[I.uarm_l][0]) / 2;
+    for (let it = 0; it < 4; it++) {
+      const G = add(P[H.hand], mv(R[H.hand], sub(curl[s].C3, rig[H.hand].h))), e = [mx + sg * J.gw - G[0], 0, 0];
+      if (Math.abs(e[0]) < 0.002) break;
+      arm(s, ...ik2(P[iu], add(P[H.hand], e), a, b, P[ifa]));
+      place();
+    }
+  }
+  // le corps est posé là où le dessin le pose : chevilles, pointe de pied, genou, hanches, épaules, poignet ou barre
+  // (les poings dessus, à la hauteur choisie pour le mouvement : voir hangRaise)
   const tipOf = b => add(P[b], mv(R[b], sub(rig[b].t, rig[b].h)));
+  const gripAt = s => { const H = R0.hands[s]; return add(P[H.hand], mv(R[H.hand], sub(curl[s].C3, rig[H.hand].h))); };
+  if (J.at === "bar" && J.raise == null) J.raise = J.move ? hangRaise(R0, J.move) : 0;
   const pairs = {
     ankle: [J.ankle_r, P[I.foot_r]], toe: [J.toe_r, tipOf(I.foot_r)], knee: [J.knee_r, P[I.shin_r]], hip: [J.pelvis, P[I.pelvis]],
     shoulder: [mid(J.shoulder_r, J.shoulder_l), mid(P[I.uarm_r], P[I.uarm_l])], wrist: [J.wrist_r, P[I.hand_r]], pelvis: [J.pelvis, P[I.pelvis]],
+    bar: J.bar && R0.hands ? [add(J.bar, [0, J.raise, 0]), mid(gripAt("r"), gripAt("l"))] : null,
   };
-  const [want, got] = pairs[J.at] || pairs.ankle;
+  const [want, got] = pairs[J.at] || (J.at === "bar" ? pairs.shoulder : pairs.ankle);
   let shift = sub(want, got);
   // de face debout : les pieds restent au sol (proportions du modèle un peu différentes de celles du dessin)
-  if (J.kind === "front") shift = add(shift, [0, (J.ankle_r[1] + J.ankle_l[1]) / 2 - ((P[I.foot_r][1] + P[I.foot_l][1]) / 2 + shift[1]), 0]);
+  if (J.kind === "front" && !J.seated) shift = add(shift, [0, (J.ankle_r[1] + J.ankle_l[1]) / 2 - ((P[I.foot_r][1] + P[I.foot_l][1]) / 2 + shift[1]), 0]);
   for (let b = 0; b < nb; b++) P[b] = add(P[b], shift);
   // articulation k (0 : jointure … 3 : bout) du doigt f, posée : depuis la paume, puis le long des phalanges précédentes
   const joint = (H, F, k) => {
@@ -463,6 +590,101 @@ export function retarget(R0, J) {
     for (let j = 0; j < k; j++) p = add(p, mv(R[H.rows[j]], sub(F[j + 1], F[j])));
     return p;
   };
+  // appui sur les mains et un autre point (pointes de pied : pompes, pike, chien tête en bas, mountain climbers ; genoux :
+  // à quatre pattes) : le corps du modèle n'a pas les longueurs du dessin ; posé par un appui, l'autre tomberait dans le
+  // sol ou resterait en l'air. Les bras gardent leurs angles ; le corps pivote d'un bloc autour des mains posées pour
+  // poser les deux appuis, les doigts à plat (ancré aux mains, le pied d'appui est le plus bas, seulement s'il est au sol
+  // sur le dessin ; jamais dans le sol). À genoux, les jambes restent : le buste pivote aux hanches.
+  const downs = J.kind === "side" && R0.hands ? ["r", "l"].filter(s => J.hands?.[s]?.mode === "free" && J.hands[s].planted > 0.99 && J["wrist_" + s][1] < 0.09) : [];
+  const lowHand = () => {
+    let h = null;
+    for (const s of downs) for (const F of R0.hands[s].F) for (const k of [0, 3]) { const p = joint(R0.hands[s], F, k); if (!h || p[1] < h[1]) h = p; }
+    return h;
+  };
+  const second = { toe: () => [tipOf(I.foot_r), J.toe_r[1]], wrist: () => {
+    const s = tipOf(I.foot_r)[1] < tipOf(I.foot_l)[1] ? "r" : "l", t = tipOf(I["foot_" + s]);
+    return [t, 0.01, t[1] < 0.01 ? 1 : smooth(0.06, 0.02, J["toe_" + s][1])];
+  } }[J.at];
+  const fitted = downs.length > 0 && (!!second || J.at === "knee");
+  if (fitted && second) for (let it = 0; it < 3; it++) {
+    const h = lowHand(), [c, cy, k = 1] = second(), dz = c[2] - h[2];
+    const Rx = axisAngle([1, 0, 0], Math.abs(dz) > 0.3 ? k * Math.atan((c[1] - cy - (h[1] - 0.01)) / dz) : 0);
+    for (let b = 0; b < nb; b++) { P[b] = add(add(h, mv(Rx, sub(P[b], h))), [0, 0.01 - h[1], 0]); R[b] = mm(Rx, R[b]); }
+  }
+  const legs = new Set(["thigh_r", "shin_r", "foot_r", "thigh_l", "shin_l", "foot_l"].map(n => I[n]));
+  if (fitted && !second) for (let it = 0; it < 3; it++) {
+    const h = lowHand(), c = mid(P[I.thigh_r], P[I.thigh_l]), dz = h[2] - c[2];
+    if (Math.abs(h[1] - 0.01) < 0.002 || Math.abs(dz) < 0.2) break;
+    const Rx = axisAngle([1, 0, 0], Math.atan((h[1] - 0.01) / dz));
+    for (let b = 0; b < nb; b++) if (!legs.has(b)) { P[b] = add(c, mv(Rx, sub(P[b], c))); R[b] = mm(Rx, R[b]); }
+    for (const b of legs) { const pa = rig[b].p; P[b] = add(P[pa], mv(R[pa], sub(rig[b].h, rig[pa].h))); }
+  }
+  // mains posées ailleurs (sur un banc, une box ; ou corps posé autrement) : avec les proportions du modèle (bras, buste),
+  // la main tomberait à côté de l'appui, voire dedans ; le bras se replace (épaule fixe, coude du même côté) pour qu'elle
+  // se pose là où le dessin la pose ; à l'écart voulu (prise donnée) ; au sol les doigts à plat
+  for (const s of ["r", "l"]) {
+    const H = R0.hands?.[s], plan = J.hands?.[s];
+    if (!H || plan?.mode !== "free" || !(plan.planted > 0.99) || J.at === "wrist" || (fitted && !J.gw)) continue;
+    const sg = s === "r" ? -1 : 1, iu = I["uarm_" + s], ifa = I["farm_" + s], a = len(sub(rig[ifa].h, rig[iu].h)), b = len(sub(rig[H.hand].h, rig[ifa].h));
+    const T = fitted ? [...P[H.hand]] : [...J["wrist_" + s]], floor = T[1] < 0.09;
+    if (J.gw) T[0] = (P[I.uarm_r][0] + P[I.uarm_l][0]) / 2 + sg * J.gw;
+    for (let it = 0; it < 3; it++) {
+      arm(s, ...ik2(P[iu], T, a, b, P[ifa]));
+      for (let k = 0; k < nb; k++) { const pa = rig[k].p; if (pa >= 0) P[k] = add(P[pa], mv(R[pa], sub(rig[k].h, rig[pa].h))); } // depuis le bassin, là où il est
+      if (!floor) break;
+      const low = Math.min(...H.F.map(F => Math.min(joint(H, F, 0)[1], joint(H, F, 3)[1])));
+      if (Math.abs(low - 0.01) < 0.002) break;
+      T[1] += 0.01 - low;
+    }
+  }
+  // pieds au sol (jambe arrière des fentes, assis vus de face…) : avec les longueurs du modèle, un talon ou une pointe que
+  // le dessin pose au sol s'y enfoncerait ou resterait en l'air ; la jambe se replace (hanche fixe, genou du même côté,
+  // pied qui garde son orientation) pour l'y poser. Un pied en l'air (ou couché sur le côté) ne traverse jamais le sol. À
+  // genoux, la jambe reste posée par le genou ; quelques millimètres ne valent pas de plier une jambe tendue.
+  const sole = s => R0.sole[s].map(p => add(P[I["foot_" + s]], mv(R[I["foot_" + s]], sub(p, rig[I["foot_" + s]].h))));
+  const legTo = (s, A) => {
+    const it = I["thigh_" + s], is = I["shin_" + s], ifo = I["foot_" + s], a = len(sub(rig[is].h, rig[it].h)), b = len(sub(rig[ifo].h, rig[is].h));
+    const [t, sh] = ik2(P[it], A, a, b, P[is]), nl = bendNormal(t, sh, mv(R[I.pelvis], [1, 0, 0]));
+    R[it] = frame(dir[it], [1, 0, 0], t, nl); R[is] = frame(dir[is], [1, 0, 0], sh, nl);
+    P[is] = add(P[it], mv(R[it], sub(rig[is].h, rig[it].h))); P[ifo] = add(P[is], mv(R[is], sub(rig[ifo].h, rig[is].h)));
+  };
+  const plant = () => { if (J.feet !== false) for (const s of ["r", "l"]) {
+    if (J.at === "knee" && J["knee_" + s][1] < 0.1) continue;
+    const flat = J.at !== "bar" && Math.abs(mv(R[I["foot_" + s]], [1, 0, 0])[1]) < 0.7; // suspendu : jamais posé
+    const on = [flat && J["heel_" + s][1] < 0.012, flat && J["toe_" + s][1] < 0.012];
+    for (let k = 0; k < 2; k++) {
+      const y = sole(s).map(p => p[1]), down = y.filter((_, i) => on[i]);
+      const dy = Math.max(down.length ? -Math.min(...down) : 0, -Math.min(...y));
+      if (Math.abs(dy) < 0.006) break;
+      legTo(s, add(P[I["foot_" + s]], [0, dy, 0]));
+    }
+  } };
+  plant();
+  // genou que le dessin pose au sol (bas de la fente, split squat, chevalier servant) : la cuisse du modèle, plus longue,
+  // le ferait passer dans le sol ; le corps monte d'autant, chaque pied reste où il était (les jambes se replacent)
+  if (J.kind === "side" && (J.at === "ankle" || J.at === "toe")) {
+    for (let k = 0; k < 3; k++) {
+      const need = Math.max(0, ...["r", "l"].filter(s => J["knee_" + s][1] < 0.1).map(s => J["knee_" + s][1] - 0.005 - P[I["shin_" + s]][1]));
+      if (need < 0.004) break;
+      const feet = ["r", "l"].map(s => P[I["foot_" + s]]);
+      for (let b = 0; b < nb; b++) P[b] = add(P[b], [0, need, 0]);
+      ["r", "l"].forEach((s, i) => legTo(s, feet[i]));
+    }
+    plant();
+  }
+  // genou qui passerait encore dans le sol (papillon, jambes repliées sur le côté, genou qui monte en planche) : la jambe
+  // tourne autour de la ligne hanche-cheville, le pied ne bouge pas, juste assez pour l'en sortir
+  if (J.at !== "knee") for (const s of ["r", "l"]) {
+    const it = I["thigh_" + s], is = I["shin_" + s], ifo = I["foot_" + s];
+    if (P[is][1] >= KNEE_MIN) continue;
+    const w = unit(sub(P[ifo], P[it])), c = add(P[it], scl(w, dot(sub(P[is], P[it]), w))), r = sub(P[is], c), A = r[1], B = cross(w, r)[1];
+    const k = Math.hypot(A, B);
+    if (k < 1e-6) continue;
+    const d = Math.atan2(B, A), e = Math.acos(Math.max(-1, Math.min(1, (KNEE_MIN - c[1]) / k)));
+    const wrap = x => Math.atan2(Math.sin(x), Math.cos(x)), phi = [wrap(d + e), wrap(d - e)].reduce((a, b) => (Math.abs(b) < Math.abs(a) ? b : a));
+    const Q = axisAngle(w, phi);
+    R[it] = mm(Q, R[it]); R[is] = mm(Q, R[is]); P[is] = add(P[it], mv(Q, sub(P[is], P[it])));
+  }
   // main libre près du sol : le bout des doigts se pose sur le sol au lieu de le traverser (le poignet se relève un peu)
   for (const s of ["r", "l"]) {
     const H = R0.hands?.[s];
@@ -488,7 +710,24 @@ export function retarget(R0, J) {
     grip[s] = add(P[H.hand], mv(Rh, sub(curl[s].C3, hb.h)));
     gax[s] = mv(Rh, H.K);
   }
-  return { R, P, tipOf, tw, fv, tips, grip, gax };
+  return { R, P, tipOf, sole, tw, fv, tips, grip, gax };
+}
+// Suspendu à une barre : le modèle est plus long que le dessin entre les poings et les pieds, ses pieds traverseraient le
+// sol. La barre monte d'autant, une fois pour tout le mouvement (elle ne bouge pas pendant la répétition) : au plus bas,
+// les pieds passent 4 cm au-dessus du sol.
+const HANG = new WeakMap();
+function hangRaise(R0, move) {
+  let m = HANG.get(R0);
+  if (!m) HANG.set(R0, (m = new WeakMap()));
+  if (!m.has(move)) {
+    let low = Infinity;
+    for (let i = 0; i <= 8; i++) {
+      const J = Object.assign(lift(move, i / 8), { raise: 0, feet: false }), q = retarget(R0, J);
+      for (const s of ["r", "l"]) for (const p of q.sole(s)) low = Math.min(low, p[1]);
+    }
+    m.set(move, Math.max(0, 0.04 - low));
+  }
+  return m.get(move);
 }
 // Données des os pour la carte graphique : un quaternion par os (q), une translation par os puis par os « virtuel » de
 // doigt (t : la rangée k du doigt f, côté droit puis gauche, qui tourne avec sa rangée), et la vrille des avant-bras (tw :
@@ -1086,7 +1325,9 @@ function mountOn(gl, canvas, body, move0, colors, { glow = [], floor = [0.045, 0
   // cadrage : vue de profil (côté droit du sportif, un peu de trois quarts), de face, de dos ou de dessus
   const B = bounds(move, R0), FOV = 0.62;
   const J0 = lift(move, 0), lying = Math.abs(unit(sub(mid(J0.shoulder_r, J0.shoulder_l), J0.pelvis))[1]) < 0.55;
-  const yaw0 = move.view === "front" ? (move.back ? Math.PI - 0.3 : 0.3) : -Math.PI / 2 + 0.3, pitch0 = isTop(move) ? 0.95 : lying ? 0.42 : 0.2;
+  // cam3d : angle de vue propre au mouvement (jambe tendue de l'autre côté, genoux très écartés…)
+  const yaw0 = move.cam3d?.yaw ?? (isTop(move) ? 0.65 : move.view === "front" ? (move.back ? Math.PI - 0.3 : 0.3) : -Math.PI / 2 + 0.3);
+  const pitch0 = move.cam3d?.pitch ?? (isTop(move) ? 0.72 : lying ? 0.42 : 0.2);
   // distance qui fait tenir tout le mouvement : sa hauteur dans le champ vertical, sa largeur (vue de la caméra) dans le
   // champ horizontal, plus la moitié de sa profondeur
   const ext = sub(B.hi, B.lo), side = move.view !== "front", top = isTop(move);
