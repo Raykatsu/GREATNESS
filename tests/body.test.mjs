@@ -28,7 +28,7 @@ test("le corps ne se déforme jamais : os de longueur fixe", () => {
     for (const k of ["H", "K", "A", "K2", "A2", "S", "E", "W", "E2", "W2", "C"]) assert.ok(j[k].every(Number.isFinite), `${id} p=${p} ${k}`);
     const near = (a, b, len, what) => assert.ok(Math.abs(dist(a, b) - len) < 0.05, `${id} p=${p} ${what} ${dist(a, b).toFixed(2)} ≠ ${len.toFixed(2)}`);
     near(j.H, j.K, L.thigh * (q.lthigh ?? 1), "cuisse"); near(j.K, j.A, L.shin * (q.lshin ?? 1), "tibia");
-    near(j.H, j.K2, L.thigh * (q.lthigh ?? 1), "cuisse 2"); near(j.K2, j.A2, L.shin * (q.lshin ?? 1), "tibia 2");
+    near(j.H, j.K2, L.thigh * (q.lthigh2 ?? q.lthigh ?? 1), "cuisse 2"); near(j.K2, j.A2, L.shin * (q.lshin2 ?? q.lshin ?? 1), "tibia 2");
     near(j.E, j.W, L.farm * (q.lfarm ?? 1), "avant-bras"); near(j.S, j.E, L.uarm * (q.luarm ?? 1), "bras");
   }
 });

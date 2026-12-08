@@ -19,7 +19,7 @@ const r1 = v => Math.round(v * 10) / 10;
 // at : point fixé (ankle, toe, knee, hip, shoulder, wrist) placé en (x, y).
 export const STAND = { at: "ankle", x: 50, y: FLOOR - L.ankle, thigh: 180, shin: 180, torso: 0, head: 0, uarm: 180, farm: 180, foot: 90 };
 const KEYS = ["x", "y", "thigh", "shin", "torso", "head", "uarm", "farm", "foot", "thigh2", "shin2", "uarm2", "farm2", "foot2", "hand", "hand2",
-  "luarm", "lfarm", "lthigh", "lshin", "luarm2", "ropeT", "spine", "shrug", "chin"];
+  "luarm", "lfarm", "lthigh", "lshin", "luarm2", "lthigh2", "lshin2", "ropeT", "spine", "shrug", "chin"];
 const PTS = ["Wt", "W2t", "At", "A2t", "Wr", "W2r"], SIDES = ["eb", "eb2", "kb", "kb2"];
 
 // Joints d'une pose : A cheville, K genou, H hanche, S épaule, E coude, W poignet (2 = côté éloigné),
@@ -30,7 +30,7 @@ const PTS = ["Wt", "W2t", "At", "A2t", "Wr", "W2r"], SIDES = ["eb", "eb2", "kb",
 export function solve(q) {
   if (q.balance) return balanced(q);
   const P = { ...STAND, ...q };
-  const len = k => L[k] * (P["l" + k] ?? 1);
+  const len = k => L[k] * (P["l" + k] ?? 1), len2 = k => L[k] * (P["l" + k + "2"] ?? P["l" + k] ?? 1); // jambe éloignée : son propre raccourci
   let H;
   const o = [P.x, P.y];
   switch (P.at) {
@@ -46,7 +46,7 @@ export function solve(q) {
   if (P.A2t) [P.thigh2, P.shin2] = ik(H, P.A2t, len("thigh"), len("shin"), P.kb2 ?? P.kb ?? 1);
   const thigh2 = P.thigh2 ?? P.thigh, shin2 = P.shin2 ?? P.shin, foot2 = P.foot2 ?? P.foot;
   const K = add(H, P.thigh, len("thigh")), A = add(K, P.shin, len("shin"));
-  const K2 = add(H, thigh2, len("thigh")), A2 = add(K2, shin2, len("shin"));
+  const K2 = add(H, thigh2, len2("thigh")), A2 = add(K2, shin2, len2("shin"));
   const S = add(H, P.torso, L.torso + (P.shrug || 0));
   // Wr : main placée dans le repère du buste [le long, en travers (+ devant)], ex. barre sur les épaules
   const rel = r => { const u = dir(P.torso), n = dir(P.torso + 90); return [S[0] + u[0] * r[0] + n[0] * r[1], S[1] + u[1] * r[0] + n[1] * r[1]]; };
@@ -194,7 +194,7 @@ const ANGLES = new Set(["thigh", "shin", "torso", "uarm", "farm", "foot", "thigh
 const REL = [["shin", "thigh"], ["shin2", "thigh2"], ["farm", "uarm"], ["farm2", "uarm2"]];
 const n180 = a => ((((a + 180) % 360) + 360) % 360) - 180;
 // Canaux du membre éloigné et les cibles qui les décident
-const TWO = ["thigh2", "shin2", "uarm2", "farm2", "foot2", "hand2", "luarm2"];
+const TWO = ["thigh2", "shin2", "uarm2", "farm2", "foot2", "hand2", "luarm2", "lthigh2", "lshin2"];
 const ownArm2 = q => q.W2t != null || q.W2r != null || q.uarm2 != null;
 const TWO_BY = { thigh2: ["A2t"], shin2: ["A2t"], uarm2: ["W2t", "W2r"], farm2: ["W2t", "W2r"] };
 
@@ -630,8 +630,11 @@ function drawAid(g, a, j, move, p, lastP) {
 // 180 = en haut ; coude : flexion), jambes (écart), shinL/R : écart propre du tibia ; lthL, lshL, luaL, lfaL… : raccourci
 // de perspective (membre qui pointe vers nous) ; rot : rotation de tout le corps (allongé sur le côté) ;
 // turn : tête tournée (-1 → 1). Côté gauche de l'image = côté droit du sportif.
+// Pour la 3D seulement (demo3d.js) : twist, rotation du haut du corps autour du buste (degrés), que les bras suivent ou
+// non (twL, twR : 0 → 1) ; recline, buste penché en arrière.
 export const FSTAND = { x: 50, y: FLOOR - L.ankle - L.shin - L.thigh, lean: 0, armL: 8, armR: 8, elbowL: 0, elbowR: 0, legL: 4, legR: 4, kneeL: 0, kneeR: 0,
-  shinL: 0, shinR: 0, lthL: 1, lthR: 1, lshL: 1, lshR: 1, luaL: 1, luaR: 1, lfaL: 1, lfaR: 1, head: 0, turn: 0, rot: 0, shrug: 0 };
+  shinL: 0, shinR: 0, lthL: 1, lthR: 1, lshL: 1, lshR: 1, luaL: 1, luaR: 1, lfaL: 1, lfaR: 1, head: 0, turn: 0, rot: 0, shrug: 0,
+  twist: 0, twL: 1, twR: 1, recline: 0 };
 const FKEYS = Object.keys(FSTAND);
 export function sampleFront(move, p) {
   const ks = move.keys;

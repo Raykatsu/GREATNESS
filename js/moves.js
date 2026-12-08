@@ -298,7 +298,7 @@ const goodMorning = {
 };
 const sumo = {
   mus: M(["glutes", "quads", "adductors"], ["hams", "lowerback", "traps", "forearms"]),
-  base: { Wv: MIDFOOT },
+  base: { Wv: MIDFOOT }, stance: 15.5, toeOut: 35, // 3D : pieds à 30 cm du milieu, pointes ouvertes
   keys: [
     { p: 0, ...stand({ shin: 196, thigh: 103, lthigh: 0.8, torso: 55, head: -18 }) },
     { p: 1, ...stand({ lthigh: 1, torso: 0, head: 0 }) },
@@ -365,7 +365,7 @@ const downDog = {
   base: { at: "wrist", x: 80, y: 96.6, hand: -90, At: [20, 91.4], kb: -1 },
   keys: [
     { p: 0, farm: 182, uarm: 180, torso: 74, foot: 160 },
-    { p: 1, farm: 138, uarm: 138, torso: 138, foot: 104, head: -6 },
+    { p: 1, farm: 132.5, uarm: 132.5, torso: 132.5, foot: 127.5, At: [17.5, 92], head: -6 }, // pointes de pied au sol
   ],
   gear: [{ k: "mat", x: 6, w: 92 }],
   aids: [{ k: "line", from: "H", to: "W", ext: 0.04, at: 1 }, { k: "arrow", of: "H", off: [0, -8] }],
@@ -418,12 +418,13 @@ const cableKickback = {
 
 /* ---------- Poussée ---------- */
 const BENCH = { at: "hip", x: 62, y: 74.4, torso: 270, head: 0, At: [76, ANK], kb: -1 };
+// gw (3D) : demi-écart des mains, fixe sur la barre (sinon elles glisseraient le long de la barre en descendant)
 const benchPress = {
   mus: M(["pecs", "triceps"], ["delts"]),
-  base: BENCH,
+  base: BENCH, gw: 13.6,
   keys: [
     { p: 0, Wt: [37.6, 47.6], luarm: 1 },
-    { p: 1, Wt: [40, 66.6], luarm: 0.55, eb: 1 },
+    { p: 1, Wt: [40, 66.6], luarm: 0.78, eb: 1 },
   ],
   gear: [bench(22, 81.4, 46), plate({ j: "W", dy: -0.6 })],
   aids: [{ k: "path", of: "W" }, { k: "arrow", of: "W", off: [10, 0] }],
@@ -431,22 +432,38 @@ const benchPress = {
 const ohp = {
   mus: M(["delts", "triceps"], ["traps", "abs", "pecs"]),
   keys: [
-    { p: 0, ...stand({ torso: -2, Wt: [56, 32], luarm: 0.75, head: -4 }) },
+    { p: 0, ...stand({ torso: -2, Wt: [56, 32], luarm: 0.88, head: -4 }) },
     { p: 1, ...stand({ torso: 0, Wt: [MIDFOOT, 6], luarm: 1, head: 0 }) },
   ],
-  gear: [plate({ j: "W", dy: -1 }, 9)],
+  gw: 11.5, gear: [plate({ j: "W", dy: -1 }, 9)],
   aids: [{ k: "path", of: "W" }, { k: "arrow", of: "W", off: [10, 0] }],
 };
+// prise serrée : mains à la largeur des épaules, coudes le long du buste, barre plus bas sur la poitrine
+const closeGrip = {
+  ...benchPress, mus: M(["triceps", "pecs"], ["delts"]), gw: 8.4,
+  keys: [
+    { p: 0, Wt: [38.6, 47.6], luarm: 1 },
+    { p: 1, Wt: [43, 66.4], luarm: 0.9, eb: 1 },
+  ],
+};
 const pushup = {
-  mus: M(["pecs", "triceps"], ["delts", "abs"]),
+  mus: M(["pecs", "triceps"], ["delts", "abs"]), gw: 11.5,
   base: { at: "toe", x: 20, y: 99.6, hand: -90 },
   keys: [
-    { p: 0, thigh: 251, shin: 251, foot: 161, torso: 70, Wt: [84, 98] },
+    { p: 0, thigh: 252.5, shin: 252.5, foot: 162.5, torso: 71.5, Wt: [84, 98] },
     { p: 1, thigh: 267, shin: 267, foot: 177, torso: 87, Wt: [84, 98], luarm: 0.75 },
   ],
   aids: [{ k: "line", from: "S", to: "A", ext: 0.08 }, { k: "arrow", of: "S", off: [0, -9] }],
 };
 const DIP_BARS = [{ k: "post", x: 30, y: 42, x2: 74, y2: 42, back: true }, { k: "post", x: 34, y: 42, back: true }, { k: "post", x: 70, y: 42, back: true }];
+// pompes diamant : mains jointes sous le sternum (pouces et index en losange), coudes le long du buste
+const diamond = {
+  ...pushup, mus: M(["triceps", "pecs"], ["delts", "abs"]), gw: 5.5, handIn: 25, // index et pouces qui se touchent
+  keys: [
+    { p: 0, thigh: 252.5, shin: 252.5, foot: 162.5, torso: 71.5, Wt: [81.5, 98] },
+    { p: 1, thigh: 267, shin: 267, foot: 177, torso: 87, Wt: [81.5, 98], luarm: 0.97 }, // coudes serrés le long des côtes
+  ],
+};
 const dips = {
   mus: M(["triceps", "pecs"], ["delts"]),
   base: { at: "shoulder", Wt: [52, 40.4], eb: 1, hand: 0, thigh: 172, shin: 212, foot: 150 },
@@ -462,26 +479,26 @@ const INCLINE = { at: "hip", x: 58, y: 72, torso: 308, head: 6, At: [72, ANK], k
 const inclinePads = [{ k: "pad", x: 54.4, y: 77.4, len: 33, ang: 308, th: 4, legs: [[0.1, 56, 100], [0.75]], back: true }, { k: "pad", x: 50, y: 79.4, len: 16, ang: 90, th: 3.6, back: true }];
 const incline = {
   mus: M(["pecs", "delts"], ["triceps"]), base: INCLINE,
-  keys: [{ p: 0, Wt: [41, 31], eb: 1 }, { p: 1, Wt: [46, 52.5], luarm: 0.55, eb: 1 }],
+  gw: 13.6, keys: [{ p: 0, Wt: [41, 31], eb: 1 }, { p: 1, Wt: [46, 52.5], luarm: 0.78, eb: 1 }],
   gear: [...inclinePads, plate({ j: "W", dy: -0.6 })],
   aids: [{ k: "path", of: "W" }, { k: "arrow", of: "W", off: [10, 0] }],
 };
 const DECLINE = { at: "hip", x: 60, y: 70, torso: 252, head: 8, thigh: 66, shin: 172, foot: 84 };
 const decline = {
   mus: M(["pecs", "triceps"], ["delts"]), base: DECLINE,
-  keys: [{ p: 0, Wt: [41, 52], eb: 1 }, { p: 1, Wt: [42, 70.5], luarm: 0.55, eb: 1 }],
+  gw: 13.6, keys: [{ p: 0, Wt: [41, 52], eb: 1 }, { p: 1, Wt: [42, 70.5], luarm: 0.78, eb: 1 }],
   gear: [{ k: "pad", x: 66, y: 74.4, len: 46, ang: 252, th: 4, legs: [[0.15], [0.85]], back: true }, { k: "roll", at: { j: "A", dx: 3, dy: -2 }, r: 2.4 }, plate({ j: "W", dy: -0.6 })],
   aids: [{ k: "path", of: "W" }, { k: "arrow", of: "W", off: [10, 0] }],
 };
 const dbBench = { ...benchPress, gear: [benchPress.gear[0], db("W2", { back: true }), db("W")] };
 const inclineDb = { ...incline, gear: [...inclinePads, db("W2", { back: true }), db("W")] };
-const smithBench = { ...benchPress, keys: [{ p: 0, Wt: [40, 47.6], luarm: 1 }, { p: 1, Wt: [40, 66.6], luarm: 0.55, eb: 1 }], gear: [{ k: "rail", x: 40, y: 10, back: true }, ...benchPress.gear] };
-const smithIncline = { ...incline, keys: [{ p: 0, Wt: [44, 31], eb: 1 }, { p: 1, Wt: [44, 52.5], luarm: 0.55, eb: 1 }], gear: [{ k: "rail", x: 44, y: 6, back: true }, ...incline.gear] };
+const smithBench = { ...benchPress, keys: [{ p: 0, Wt: [40, 47.6], luarm: 1 }, { p: 1, Wt: [40, 66.6], luarm: 0.78, eb: 1 }], gear: [{ k: "rail", x: 40, y: 10, back: true }, ...benchPress.gear] };
+const smithIncline = { ...incline, keys: [{ p: 0, Wt: [44, 31], eb: 1 }, { p: 1, Wt: [44, 52.5], luarm: 0.78, eb: 1 }], gear: [{ k: "rail", x: 44, y: 6, back: true }, ...incline.gear] };
 const SEATED = { at: "hip", x: 44, y: 77.3, thigh: 90, shin: 180, foot: 90 };
 const seatBack = (x = 44, ang = 356) => [{ k: "pad", x: x - 13, y: 84.6, len: 24, ang: 90, th: 3.6, legs: [[0.5]], back: true }, { k: "pad", x: x - 7, y: 84, len: 30, ang, th: 4, back: true }];
 const chestPress = {
   mus: M(["pecs", "triceps"], ["delts"]),
-  base: { ...SEATED, torso: 354, head: 0 },
+  base: { ...SEATED, torso: 354, head: 0 }, gw: 13.5,
   keys: [{ p: 0, Wt: [55, 51], eb: 1, luarm: 0.7 }, { p: 1, Wt: [72, 51], eb: 1, luarm: 1 }],
   gear: [...seatBack(), { k: "line", from: [64, 14], to: "W", cls: "frame thick", back: true }, { k: "post", x: 64, y: 12, back: true }],
   aids: [{ k: "arrow", of: "W", off: [0, -7] }],
@@ -497,7 +514,7 @@ const bandPress = {
   aids: [{ k: "arrow", of: "W", off: [0, -7] }],
 };
 const inclinePushup = {
-  mus: M(["pecs", "triceps"], ["delts", "abs"]),
+  mus: M(["pecs", "triceps"], ["delts", "abs"]), gw: 11.5,
   base: { at: "toe", x: 2, y: 99.6, hand: -90 },
   keys: [
     { p: 0, thigh: 233, shin: 233, foot: 143, torso: 53, Wt: [62, 76.6] },
@@ -507,7 +524,7 @@ const inclinePushup = {
   aids: [{ k: "line", from: "S", to: "A", ext: 0.08 }, { k: "arrow", of: "S", off: [-6, -6] }],
 };
 const declinePushup = {
-  mus: M(["pecs", "delts"], ["triceps", "abs"]),
+  mus: M(["pecs", "delts"], ["triceps", "abs"]), gw: 11.5,
   base: { at: "toe", x: 22, y: 64, hand: -90, Wt: [87, 98] },
   keys: [
     { p: 0, thigh: 285, shin: 285, foot: 189, torso: 105 },
@@ -517,11 +534,11 @@ const declinePushup = {
   aids: [{ k: "line", from: "S", to: "A", ext: 0.08 }, { k: "arrow", of: "S", off: [0, -9] }],
 };
 const pike = {
-  mus: M(["delts", "triceps"], ["pecs", "traps"]),
+  mus: M(["delts", "triceps"], ["pecs", "traps"]), gw: 11,
   base: { at: "toe", x: 40, y: 100, foot: 125, hand: -90, Wt: [76, 98] },
   keys: [
     { p: 0, thigh: 200, shin: 200, torso: 146, head: 0 },
-    { p: 1, thigh: 214, shin: 214, torso: 172, head: -18 },
+    { p: 1, thigh: 232, shin: 232, torso: 146, head: -18, luarm: 0.85 }, // la tête descend devant les mains, coudes pliés
   ],
   aids: [{ k: "arrow", of: "C", off: [7, 0] }],
 };
@@ -534,7 +551,7 @@ const dbPress = {
   aids: [{ k: "path", of: "W" }, { k: "arrow", of: "W", off: [9, 0] }],
 };
 const arnold = {
-  view: "front", mus: M(["delts"], ["triceps", "traps"]),
+  view: "front", mus: M(["delts"], ["triceps", "traps"]), aim3d: [0, 180], // 3D : paumes vers soi en bas, en avant en haut
   base: { y: 77.3 - 1, lthL: 0.3, lthR: 0.3, legL: 12, legR: 12, shinL: -7, shinR: -7 },
   keys: [
     { p: 0, armL: 20, armR: 20, elbowL: 150, elbowR: 150, luaL: 0.6, luaR: 0.6 },
@@ -545,12 +562,12 @@ const arnold = {
 };
 const shoulderMachine = {
   mus: M(["delts", "triceps"], ["traps"]),
-  base: { ...SEATED, torso: 0, head: 0 },
+  base: { ...SEATED, torso: 0, head: 0 }, gw: 12.5,
   keys: [{ p: 0, Wt: [56, 36], luarm: 0.7 }, { p: 1, Wt: [53, 12] }],
   gear: [...DB_SEAT, { k: "line", from: [24, 22], to: "W", cls: "frame thick", back: true }, { k: "post", x: 24, y: 20, back: true }],
   aids: [{ k: "arrow", of: "W", off: [9, 0] }],
 };
-const smithOhp = { ...dbPress, keys: [{ p: 0, Wt: [53, 35], luarm: 0.65 }, { p: 1, Wt: [53, 9] }], gear: [...DB_SEAT, { k: "rail", x: 53, y: 2, back: true }, plate({ j: "W", dy: -1 })] };
+const smithOhp = { ...dbPress, gw: 11.5, keys: [{ p: 0, Wt: [53, 35], luarm: 0.85 }, { p: 1, Wt: [53, 9] }], gear: [...DB_SEAT, { k: "rail", x: 53, y: 2, back: true }, plate({ j: "W", dy: -1 })] };
 const kbPress = {
   mus: M(["delts", "triceps"], ["abs", "traps"]),
   keys: [
@@ -569,7 +586,7 @@ const benchDips = {
 };
 const dipMachine = {
   mus: M(["triceps"], ["pecs", "delts"]),
-  base: { ...SEATED, torso: 4, head: 0 },
+  base: { ...SEATED, torso: 4, head: 0 }, gw: 11,
   keys: [{ p: 0, Wt: [52, 50], eb: 1, luarm: 0.85 }, { p: 1, Wt: [50, 77], eb: 1 }],
   gear: [...DB_SEAT, { k: "line", from: [22, 52], to: "W", cls: "frame thick", back: true }],
   aids: [{ k: "arrow", of: "W", off: [8, 0] }],
@@ -587,7 +604,7 @@ const row = {
 };
 const pullup = {
   mus: M(["lats", "biceps"], ["traps", "forearms", "abs", "delts"]),
-  base: { at: "shoulder", Wt: [52, 4.4], eb: 1, hand: 0, thigh: 188, shin: 222, foot: 150 },
+  base: { at: "shoulder", Wt: [52, 4.4], eb: 1, hand: 0, thigh: 188, shin: 222, foot: 150 }, gw: 15,
   keys: [
     { p: 0, x: 51, y: 31.2, torso: -4 },
     { p: 1, x: 48.6, y: 9.4, torso: -16, head: -12, luarm: 0.8 },
@@ -597,7 +614,7 @@ const pullup = {
 };
 const latPull = {
   mus: M(["lats", "biceps"], ["traps", "delts"]),
-  base: { at: "hip", x: 46, y: 80, head: -8, At: [66, ANK], kb: -1 },
+  base: { at: "hip", x: 46, y: 80, head: -8, At: [66, ANK], kb: -1 }, gw: 17,
   keys: [
     { p: 0, torso: -4, Wt: [55, 32] },
     { p: 1, torso: -16, Wt: [58, 54], luarm: 0.78 },
@@ -608,7 +625,7 @@ const latPull = {
 };
 const cableRow = {
   mus: M(["lats", "traps"], ["biceps", "delts", "lowerback"]),
-  base: { at: "hip", x: 38, y: 86, head: 0, At: [70, 88], kb: -1, foot: 20 },
+  base: { at: "hip", x: 38, y: 86, head: 0, At: [70, 88], kb: -1, foot: 20 }, gw: 3.2, // poignée en V : mains serrées
   keys: [
     { p: 0, torso: 22, Wt: [78, 78], eb: 1 },
     { p: 1, torso: -6, Wt: [56, 77], eb: 1 },
@@ -618,6 +635,10 @@ const cableRow = {
   aids: [{ k: "line", from: "H", to: "S", ext: 0.25 }, { k: "arrow", of: "W", off: [0, -7] }],
 };
 
+// tirage poitrine prise serrée : poignée en V, mains l'une contre l'autre, coudes qui descendent le long du buste
+const closePulldown = { ...latPull, gw: 3.2, keys: [latPull.keys[0], { ...latPull.keys[1], luarm: 0.95 }] };
+// traction en supination : mains à la largeur des épaules, coudes qui descendent devant le buste
+const chinup = { ...pullup, gw: 8.6, keys: [pullup.keys[0], { ...pullup.keys[1], luarm: 0.95 }] };
 const assistedPullup = {
   ...pullup, mus: M(["lats", "biceps"], ["traps", "delts"]),
   base: { ...pullup.base, thigh: 180, shin: 270, foot: 180 },
@@ -635,7 +656,7 @@ const straightPulldown = {
   aids: [{ k: "path", of: "W" }, { k: "arrow", of: "W", off: [6, 0] }],
 };
 const tbarRow = {
-  mus: M(["lats", "traps"], ["biceps", "lowerback", "hams", "delts"]),
+  mus: M(["lats", "traps"], ["biceps", "lowerback", "hams", "delts"]), gw: 3.5, // poignée sous la barre, mains serrées
   keys: [
     { p: 0, ...stand({ shin: 178, thigh: 153, torso: 50, Wt: [MIDFOOT, 70.9], head: -18 }) },
     { p: 1, ...stand({ shin: 178, thigh: 153, torso: 50, Wt: [MIDFOOT, 57.8], head: -18 }) },
@@ -645,7 +666,7 @@ const tbarRow = {
 };
 const machineRow = {
   mus: M(["lats", "traps"], ["biceps", "delts"]),
-  base: { ...SEATED, x: 40, torso: 8, head: 0 },
+  base: { ...SEATED, x: 40, torso: 8, head: 0 }, gw: 10,
   keys: [{ p: 0, Wt: [77, 56], eb: 1 }, { p: 1, Wt: [56, 60], eb: 1, luarm: 0.9 }],
   gear: [{ k: "pad", x: 27, y: 84.6, len: 24, ang: 90, th: 3.6, legs: [[0.5]], back: true }, { k: "pad", x: 60, y: 76, len: 22, ang: 4, th: 4, back: true },
     { k: "line", from: [84, 96], to: "W", cls: "frame thick", back: true }],
@@ -684,7 +705,8 @@ const bandRow = {
 const pecDeck = {
   view: "front", mus: M(["pecs"], ["delts"]),
   base: { y: 76.3, lthL: 0.3, lthR: 0.3, legL: 12, legR: 12, shinL: -7, shinR: -7, armL: 88, armR: 88, elbowL: 92, elbowR: 92 },
-  keys: [{ p: 0, luaL: 1, luaR: 1 }, { p: 1, luaL: 0.22, luaR: 0.22 }],
+  // bras raccourci puis « négatif » : le coude passe devant l'épaule et va vers le milieu (coussins joints devant la poitrine)
+  keys: [{ p: 0, luaL: 1, luaR: 1 }, { p: 1, luaL: -0.3, luaR: -0.3 }],
   gear: [{ k: "rect", x: 38, y: 32, w: 24, h: 46, cls: "pad", rx: 3, back: true }, { k: "rect", x: 30, y: 78, w: 40, h: 4, cls: "pad seat", back: true }],
 };
 const cableFly = {
@@ -717,7 +739,8 @@ const reversePecDeck = {
   keys: [{ p: 0, armL: 88, armR: 88, elbowL: 0, elbowR: 0, luaL: 0.2, luaR: 0.2, lfaL: 0.2, lfaR: 0.2 }, { p: 1, armL: 90, armR: 90, elbowL: 6, elbowR: 6 }],
   gear: [{ k: "rect", x: 30, y: 78, w: 40, h: 4, cls: "pad seat", back: true }],
 };
-const rearDelt = { view: "front", back: true, mus: M(["delts", "traps"], ["lats"]), base: { y: FSTAND_Y + 2, kneeL: 24, kneeR: 24 }, keys: BACK_ARMS, gear: [{ k: "db" }] };
+// oiseau penché : de dos, les bras raccourcis du dessin pendent sous le buste ; la 3D penche vraiment le buste en avant
+const rearDelt = { view: "front", back: true, mus: M(["delts", "traps"], ["lats"]), base: { y: FSTAND_Y + 2, kneeL: 24, kneeR: 24, recline: -62 }, keys: BACK_ARMS, gear: [{ k: "db" }] };
 const bandPullApart = {
   view: "front", mus: M(["delts", "traps"], []),
   keys: [{ p: 0, armL: 88, armR: 88, elbowL: 0, elbowR: 0, luaL: 0.2, luaR: 0.2, lfaL: 0.2, lfaR: 0.2 }, { p: 1, armL: 90, armR: 90, elbowL: 4, elbowR: 4 }],
@@ -753,7 +776,7 @@ const frontRaise = {
 const uprightRow = {
   mus: M(["delts", "traps"], ["biceps"]), xrot: true,
   keys: [{ p: 0, ...stand({ Wt: [54, 62], eb: -1 }) }, { p: 1, ...stand({ Wt: [56, 40], eb: -1, luarm: 0.8 }) }],
-  gear: [plate({ j: "W", dy: 1.2 }, 5.6)],
+  gw: 7, gear: [plate({ j: "W", dy: 1.2 }, 5.6)],
   aids: [{ k: "path", of: "W" }, { k: "arrow", of: "W", off: [10, 0] }],
 };
 const armCircles = {
@@ -848,7 +871,7 @@ const wristCurl = {
   aids: [{ k: "pin", of: "W" }],
 };
 const cableOverhead = {
-  mus: M(["triceps"], []),
+  mus: M(["triceps"], []), gw: 4, // corde tenue mains proches
   keys: [
     { p: 0, ...stand({ torso: 22, uarm: 26, farm: -124, A2t: [36, ANK], foot2: 110, head: -6 }) },
     { p: 1, ...stand({ torso: 22, uarm: 26, farm: 30, A2t: [36, ANK], foot2: 110, head: -6 }) },
@@ -936,6 +959,10 @@ const russianTwist = {
     const side = p === 0.5 ? -1 : 1, q = { y: 86, lean: 9 * side }, T = [50 + 13 * side, 73];
     return { p, ...q, ...frontReach(q, "L", T, -1), ...frontReach(q, "R", T, -1) };
   }),
+  // 3D : assis sur les fesses, buste penché en arrière, mains jointes devant le ventre ; c'est le buste qui tourne
+  keys3d: [0, 0.5, 1].map(p => ({ p, y: 95, recline: 38, twist: p === 0.5 ? -42 : 42,
+    legL: 172, legR: 172, lthL: 0.62, lthR: 0.62, shinL: -100, shinR: -100, lshL: 0.95, lshR: 0.95,
+    armL: 5, armR: 5, elbowL: -70, elbowR: -70, luaL: 0.9, luaR: 0.9, lfaL: 0.65, lfaR: 0.65 })),
   gear: [{ k: "rect", x: 20, y: 98.6, w: 60, h: 1.4, cls: "mat" }],
 };
 const deadBug = {
@@ -959,7 +986,7 @@ const hollow = {
   aids: [{ k: "arrow", of: { j: "H", u: 6, n: -6 }, off: [0, 3] }],
 };
 const pallof = {
-  mus: M(["obliques", "abs"], ["delts"]),
+  mus: M(["obliques", "abs"], ["delts"]), gw: 2.2, // les deux poings sur la même poignée
   keys: [{ p: 0, ...stand({ Wt: [58, 50], eb: 1, luarm: 0.8, shin: 186, thigh: 172 }) }, { p: 1, ...stand({ Wt: [76, 50], eb: 1, shin: 186, thigh: 172 }) }],
   gear: [{ k: "cable", from: [46, 50], to: "W", back: true }],
   aids: [{ k: "arrow", of: "W", off: [0, -7] }],
@@ -1073,7 +1100,7 @@ const bike = {
 const rower = {
   dur: 2800,
   mus: M(["lats", "quads"], ["glutes", "hams", "biceps", "abs"]), loop: true,
-  base: { at: "hip", y: 87.6, kb: -1, At: [78, 86], foot: 40, eb: 1 },
+  base: { at: "hip", y: 87.6, kb: -1, At: [78, 86], foot: 40, eb: 1 }, gw: 9.8,
   keys: [
     { p: 0, x: 48, torso: 24, Wt: [84, 78], head: 0 },
     { p: 0.35, x: 36, torso: -8, Wt: [58, 74], head: 0, luarm: 0.9 },
@@ -1197,6 +1224,25 @@ const forearmStretch = {
   mus: M(["forearms"], []),
   keys: [{ p: 0, ...stand({ uarm: 92, farm: 90, hand: 0, uarm2: 180, farm2: 180 }) }, { p: 1, ...stand({ uarm: 92, farm: 90, hand: -78, W2t: [76, 35], eb2: 1 }) }],
 };
+// sleeper stretch : couché sur le côté de l'épaule étirée, bras devant à hauteur d'épaule, coude plié à 90° ; l'autre main
+// pousse l'avant-bras vers le sol, côté pieds (rotation interne), tête sur un coussin
+const sleeper = {
+  view: "front", mus: M(["delts"], []),
+  base: { x: 50, y: 89.5, rot: 90, lthL: 0.71, lthR: 0.71, lshL: 0.71, lshR: 0.71, legL: 4, legR: 4, shinL: -2.4, shinR: -2.4,
+    armR: 90, luaR: 0.06, lfaR: 1, head: -4 },
+  keys: [{ p: 0, elbowR: -180, armL: 10, elbowL: -150, luaL: 0.6, lfaL: 0.9 }, { p: 0.5, elbowR: -142.5, armL: 20, elbowL: -120, luaL: 0.6, lfaL: 0.9 },
+    { p: 1, elbowR: -105, armL: -30, elbowL: -70, luaL: 0.9, lfaL: 0.5 }],
+  gear: [{ k: "rect", x: 10, y: 98.6, w: 92, h: 1.4, cls: "mat" }, { k: "rect", x: 77, y: 93.4, w: 15, h: 5.2, cls: "pad seat" }],
+};
+// open book : couché sur le côté, hanches et genoux pliés à 90°, bras tendus devant ; le bras du dessus s'ouvre de l'autre
+// côté et le buste suit (rotation du dos), le bras du dessous reste au sol, le regard suit la main
+const openBook = {
+  view: "front", mus: M(["obliques", "pecs"], ["traps"]),
+  base: { x: 50, y: 89.5, rot: 90, lthL: 0.08, lthR: 0.08, lshL: 1, lshR: 1, legL: 0, legR: 0, shinL: 0, shinR: 0, twR: 0,
+    armR: 90, luaR: 0.08, lfaR: 0.08, elbowR: 0, head: -4 },
+  keys: [{ p: 0, armL: 60, elbowL: 0, luaL: 0.3, lfaL: 0.3, twist: 0, turn: 0 }, { p: 1, armL: 90, elbowL: 0, luaL: 1, lfaL: 1, twist: -95, turn: -0.35 }],
+  gear: [{ k: "rect", x: 10, y: 98.6, w: 92, h: 1.4, cls: "mat" }, { k: "rect", x: 77, y: 93.4, w: 15, h: 5.2, cls: "pad seat" }],
+};
 const threadNeedle = {
   mus: M(["traps", "lats"], ["obliques"]), xrot: true, // le buste tourne : le bras s'ouvre vers le plafond
   base: { ...ALL4, W2t: [59, 98] },
@@ -1257,12 +1303,36 @@ const butterfly = {
   view: "front", mus: M(["adductors"], ["glutes"]),
   base: { y: 92, lthL: 0.82, lthR: 0.82, lshL: 0.75, lshR: 0.75, armL: 10, armR: 10, elbowL: -14, elbowR: -14 },
   keys: [{ p: 0, legL: 52, legR: 52, shinL: -110, shinR: -110 }, { p: 1, legL: 78, legR: 78, shinL: -126, shinR: -126 }],
+  // 3D : le dessin est vu d'en haut (genoux sous les hanches, pieds derrière le bassin). Assis sur les fesses, plantes des
+  // pieds jointes devant le bassin, les mains dessus, buste un peu penché en avant ; les genoux descendent vers le sol
+  keys3d: [[0, 100, -135], [1, 84, -140]].map(([p, leg, shin]) => ({ p, y: 95, recline: -12, legL: leg, legR: leg, lthL: 0.7, lthR: 0.7,
+    shinL: shin, shinR: shin, lshL: 0.9, lshR: 0.9, armL: -6, armR: -6, elbowL: -10, elbowR: -10, luaL: 0.8, luaR: 0.8 })),
   gear: [{ k: "rect", x: 10, y: 98.6, w: 90, h: 1.4, cls: "mat" }],
 };
 const rockBack = {
   mus: M(["adductors", "glutes"], ["lowerback"]),
   base: { at: "knee", x: 40, y: 96.4, shin: 270, foot: 270, hand: -90, W2t: [70, 98] },
   keys: [{ p: 0, thigh: 180, torso: 74, Wt: [70, 98], head: 0 }, { p: 1, thigh: 128, torso: 100, Wt: [70, 98], head: 6 }],
+  gear: [MAT],
+  aids: [{ k: "arrow", of: "H", off: [-6, -4] }],
+};
+// frog : sur les avant-bras, genoux très écartés, tibias parallèles vers l'arrière, pieds ouverts ; on recule les hanches
+// (cam3d : vue de trois quarts arrière, pour voir l'écart des genoux)
+const frog = {
+  mus: M(["adductors"], ["glutes", "lowerback"]), toeOut: 80, cam3d: { yaw: 2.45, pitch: 0.55 },
+  base: { at: "knee", x: 40, y: 96.4, shin: 270, foot: 270, hand: -90 },
+  keys: [{ p: 0, thigh: 180, lthigh: 0.35, torso: 78, Wt: [76, 98], W2t: [76, 98], head: 0 },
+    { p: 1, thigh: 140, lthigh: 0.5, torso: 84, Wt: [76, 98], W2t: [76, 98], head: 4 }],
+  gear: [MAT],
+  aids: [{ k: "arrow", of: "H", off: [-6, -4] }],
+};
+// adductor rock : à quatre pattes, la jambe éloignée tendue sur le côté, pied à plat ; on recule les hanches vers le talon
+// (le pied tendu ne bouge pas : même angle que la cuisse qui reste à genou, même raccourci)
+const adductorRock = {
+  mus: M(["adductors"], ["hams", "glutes"]), cam3d: { yaw: 0.95, pitch: 0.4 },
+  base: { ...ALL4, x: 36, W2t: [59, 98], lthigh2: 0.5, lshin2: 0.5, foot2: 90 },
+  keys: [{ p: 0, thigh: 180, thigh2: 180, shin2: 180, torso: 74, Wt: [59, 98], lthigh2: 0.5, lshin2: 0.5 },
+    { p: 1, thigh: 140, thigh2: 140, shin2: 140, torso: 90, Wt: [59, 98], lthigh2: 0.5, lshin2: 0.5 }],
   gear: [MAT],
   aids: [{ k: "arrow", of: "H", off: [-6, -4] }],
 };
@@ -1316,10 +1386,10 @@ export const MOVES = {
   glute_bridge: gluteBridge, pelvic_tilt: pelvicTilt, clamshell, band_walk: bandWalk, glute_machine: gluteMachine, cable_kickback: cableKickback,
   leg_curl: legCurl, seated_leg_curl: seatedLegCurl, nordic, calf, seated_calf: seatedCalf, press_calf: pressCalf, calf_bw: calfBw, front_squat: frontSquat, goblet, air_squat: airSquat,
   deadlift, rdl, lunge, leg_press: legPress, hip_thrust: hipThrust,
-  bench: benchPress, close_grip: benchPress, db_bench: dbBench, smith_bench: smithBench, incline, decline, incline_db: inclineDb, smith_incline: smithIncline,
-  chest_press: chestPress, incline_machine: inclineMachine, band_press: bandPress, incline_pushup: inclinePushup, decline_pushup: declinePushup, diamond: pushup, pike,
+  bench: benchPress, close_grip: closeGrip, db_bench: dbBench, smith_bench: smithBench, incline, decline, incline_db: inclineDb, smith_incline: smithIncline,
+  chest_press: chestPress, incline_machine: inclineMachine, band_press: bandPress, incline_pushup: inclinePushup, decline_pushup: declinePushup, diamond, pike,
   ohp, db_press: dbPress, arnold, shoulder_machine: shoulderMachine, smith_ohp: smithOhp, kb_press: kbPress, bench_dips: benchDips, dip_machine: dipMachine,
-  pushup, dips, row, pullup, chinup: pullup, lat_pull: latPull, cable_row: cableRow, assisted_pullup: assistedPullup, close_pulldown: latPull,
+  pushup, dips, row, pullup, chinup, lat_pull: latPull, cable_row: cableRow, assisted_pullup: assistedPullup, close_pulldown: closePulldown,
   straight_pulldown: straightPulldown, tbar_row: tbarRow, machine_row: machineRow, db_row: dbRow, chest_row: chestRow, inverted_row: invertedRow, band_row: bandRow,
   pec_deck: pecDeck, fly: cableFly, low_fly: lowFly, db_fly: dbFly, pullover, rear_delt: rearDelt, reverse_pec_deck: reversePecDeck, band_pull_apart: bandPullApart,
   face_pull: facePull, cable_lateral: cableLateral, lateral_machine: lateralMachine, front_raise: frontRaise, upright_row: uprightRow, arm_circles: armCircles,
@@ -1327,10 +1397,10 @@ export const MOVES = {
   crunch, bicycle, cable_crunch: cableCrunch, leg_raise: legRaise, hanging_raise: hangingRaise, ab_wheel: abWheel, russian_twist: russianTwist, dead_bug: deadBug,
   side_plank: sidePlank, hollow, pallof, bird_dog: birdDog,
   cat_cow: catCow, worlds_greatest: worldsGreatest, hip_flexor: hipFlexor, pigeon, hamstring: hamstringStretch, thoracic, child_pose: childPose, dislocates,
-  foam_roll: foamRoll, neck_tilt: neckTilt, neck_rot: neckRot, chin_tuck: chinTuck, doorway_pec: doorwayPec, cross_arm: crossArm, sleeper: crossArm,
+  foam_roll: foamRoll, neck_tilt: neckTilt, neck_rot: neckRot, chin_tuck: chinTuck, doorway_pec: doorwayPec, cross_arm: crossArm, sleeper,
   tri_stretch: triStretch, lat_stretch: latStretch, wrist_circles: wristCircles, forearm_stretch: forearmStretch, thread_needle: threadNeedle,
-  open_book: threadNeedle, cobra, knee_hug: kneeHug, supine_twist: supineTwist, side_bend: sideBend, dead_hang: deadHang, hip_circles: hipCircles,
-  leg_swings: legSwings, hip_9090: hip9090, frog: rockBack, butterfly, adductor_rock: rockBack, fig4, quad_stretch: quadStretch, calf_stretch: calfStretch,
+  open_book: openBook, cobra, knee_hug: kneeHug, supine_twist: supineTwist, side_bend: sideBend, dead_hang: deadHang, hip_circles: hipCircles,
+  leg_swings: legSwings, hip_9090: hip9090, frog, butterfly, adductor_rock: adductorRock, fig4, quad_stretch: quadStretch, calf_stretch: calfStretch,
   ankle_rock: ankleRock, breathing,
   burpee, jumping_jack: jumpingJack, high_knees: highKnees, mountain, jump_rope: jumpRope, battle_rope: battleRope, treadmill, bike, rower, elliptical, stairs, curl, barbell_curl: barbellCurl, ez_curl: barbellCurl, hammer: curl,
   incline_curl: inclineCurl, concentration, spider_curl: spiderCurl, preacher, cable_curl: cableCurl, band_curl: bandCurl, wrist_curl: wristCurl,
