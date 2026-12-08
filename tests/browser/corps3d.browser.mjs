@@ -2,7 +2,7 @@
 // navigateur n'a pas de WebGL) ; un muscle touché se nomme et mène à ses exercices ; aucune erreur JavaScript.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { openApp, signup, go, closeSheets, sleep } from "./kit.mjs";
+import { openApp, signup, go, closeSheets, sleep, seed } from "./kit.mjs";
 
 test("corps 3D : ouverture depuis le manuel, muscle touché, retour à ses exercices", { timeout: 180000 }, async () => {
   const app = await openApp();
@@ -173,6 +173,93 @@ test("démo 3D : WebGL 2 vide, WebGL 1 prend le relais et reste affiché", { tim
     assert.equal(await page.$eval(".demo-fail", e => e.hidden), true);
     assert.equal(await page.$eval(".demo-3d", c => !!c.getContext("webgl")), true, "la démo tourne en WebGL 1");
     await closeSheets(page);
+    assert.deepEqual(errors, []);
+  } finally { await app.close(); }
+});
+
+// Petites démos (minuteur d'intervalles, mur des records) : le corps anatomique en 3D prend la place du dessin, à la même
+// taille, nommé pour VoiceOver, animé ; un seul contexte WebGL pour toutes les vignettes ; aucune erreur JavaScript.
+test("petites démos en 3D : minuteur d'intervalles et mur des records, un seul contexte WebGL", { timeout: 180000 }, async () => {
+  const app = await openApp({ reducedMotion: "no-preference" });
+  const { page, errors } = app;
+  try {
+    const webgl = await page.evaluate(() => !!document.createElement("canvas").getContext("webgl"));
+    // contextes WebGL ouverts par l'app à partir d'ici
+    await page.evaluate(() => {
+      const real = HTMLCanvasElement.prototype.getContext;
+      window.__gl = 0;
+      HTMLCanvasElement.prototype.getContext = function (kind, o) {
+        const c = real.call(this, kind, o);
+        if (c && /webgl/.test(kind) && !this.__gl) { this.__gl = true; window.__gl++; }
+        return c;
+      };
+    });
+    await signup(page, "vign", "1357");
+    await seed(page, 12);
+    await page.evaluate(async () => {
+      const { state, save } = await import("/js/store.js"), now = Date.now();
+      state.lifts = { bench: { weight: 72, reps: 8, best: 82, bestReps: 8, date: now }, squat: { weight: 92, reps: 8, best: 104, bestReps: 8, date: now - 864e5 } };
+      save();
+    });
+    await go(page, "#/train");
+    await page.click("#iv-start");
+    await page.waitForSelector("#iv-ex [data-anim]");
+    if (!webgl) { // pas de WebGL dans ce navigateur : le dessin reste
+      await sleep(2000);
+      assert.equal(await page.$$eval("#iv-ex canvas", c => c.length), 0);
+      assert.ok(await page.$("#iv-ex svg[data-anim]"));
+      assert.deepEqual(errors, []);
+      return;
+    }
+    await page.waitForSelector("#iv-ex canvas.anim3d", { timeout: 60000 });
+    const th = await page.$eval("#iv-ex canvas.anim3d", c => {
+      // même boîte que le dessin qu'elle remplace (mêmes classes)
+      const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      s.setAttribute("class", c.className.replace("anim3d", ""));
+      c.before(s);
+      const a = c.getBoundingClientRect(), b = s.getBoundingClientRect();
+      s.remove();
+      return { box: [a.width, a.height], want: [b.width, b.height], role: c.getAttribute("role"), label: c.getAttribute("aria-label"), svg: document.querySelectorAll("#iv-ex svg[data-anim]").length };
+    });
+    assert.deepEqual(th.box, th.want, "la 3D a la taille du dessin");
+    assert.ok(th.box[0] > 20);
+    assert.equal(th.role, "img");
+    assert.match(th.label, /^Démo : /);
+    assert.equal(th.svg, 0, "le dessin a laissé sa place");
+    // le corps est dessiné, et il bouge
+    const pix = () => page.$eval("#iv-ex canvas.anim3d", c => Array.from(c.getContext("2d").getImageData(0, 0, c.width, c.height).data.filter((_, i) => i % 4 === 3)));
+    const a = await pix();
+    assert.ok(a.filter(x => x > 0).length / a.length > 0.05, "vignette 3D dessinée");
+    let moved = false;
+    for (let i = 0; i < 10 && !moved; i++) { await sleep(300); const b = await pix(); moved = b.some((x, k) => Math.abs(x - a[k]) > 40); }
+    assert.ok(moved, "la vignette 3D est animée");
+    // mur des records : une vignette 3D par record
+    await closeSheets(page);
+    await go(page, "#/progress");
+    await page.evaluate(() => document.querySelector(".rw-top")?.scrollIntoView());
+    await page.waitForFunction(() => document.querySelectorAll(".rw-top canvas.anim3d").length === 2, null, { timeout: 30000 });
+    assert.deepEqual(await page.$$eval(".rw-top canvas.anim3d", c => c.map(x => x.dataset.anim).sort()), ["bench", "squat"]);
+    assert.equal(await page.evaluate(() => window.__gl), 1, "un seul contexte WebGL pour toutes les vignettes");
+    assert.deepEqual(errors, []);
+  } finally { await app.close(); }
+});
+
+// WebGL coupé : les petites démos gardent leur dessin, sans erreur ni message (seule la démo en grand explique la panne)
+test("petites démos sans WebGL : le dessin reste", { timeout: 120000 }, async () => {
+  const app = await openApp();
+  const { page, errors } = app;
+  try {
+    await signup(page, "vign2", "1357");
+    await page.evaluate(() => {
+      const real = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (kind, o) { return /webgl/.test(kind) ? null : real.call(this, kind, o); };
+    });
+    await go(page, "#/train");
+    await page.click("#iv-start");
+    await page.waitForSelector("#iv-ex svg[data-anim]");
+    await sleep(2500);
+    assert.equal(await page.$$eval("#iv-ex canvas", c => c.length), 0, "pas de vignette 3D");
+    assert.ok(await page.$eval("#iv-ex svg[data-anim]", s => s.childElementCount > 0), "le dessin est là");
     assert.deepEqual(errors, []);
   } finally { await app.close(); }
 });
