@@ -637,7 +637,7 @@ function logSet(e) {
   if (S.current === ex && ex.type === "load" && ex.weight !== prevW) $("#m-weight")?.classList.add(ex.weight > prevW ? "up" : "down");
 
   if (aiReady()) {
-    const local = { repos_s: restSec, prochaine_charge_kg: S.current.weight, prochain_objectif: S.current.goal };
+    const local = S.localDecision(restSec);
     aiAdjust(S, lastSet, local).then(rec => {
       if (!rec || !S || S.finished) return;
       const changed = S.applyAi(rec);

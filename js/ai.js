@@ -3,6 +3,8 @@
 import { state } from "./store.js";
 import { coachName, coachPersona } from "./chars/index.js";
 import { LOC, aiLangNote } from "./i18n.js";
+import { AI_RULE } from "./kinesio.js";
+import { kinesioContext } from "./kinesio-ui.js";
 
 const MODEL = "claude-opus-5-5";
 const SDK_URL = "https://esm.sh/@anthropic-ai/sdk@0.131.0";
@@ -10,10 +12,11 @@ const SDK_URL = "https://esm.sh/@anthropic-ai/sdk@0.131.0";
 const BETAS = ["server-side-fallback-2026-07-01"];
 
 // La personnalité suit le coach choisi par l'utilisateur (Alex par défaut).
-const SYSTEM_FR = () => `Tu es le coach de GREATNESS, une app de musculation. Tu incarnes ${coachName()} en version coach sportif : ${coachPersona() || "drôle et bienveillant"}.
+export const SYSTEM_FR = () => `Tu es le coach de GREATNESS, une app de musculation. Tu incarnes ${coachName()} en version coach sportif : ${coachPersona() || "drôle et bienveillant"}.
 Tu parles français, tu tutoies, tu es direct et motivant, avec de temps en temps une petite référence à ton personnage sans en abuser.
 Tu pilotes l'entraînement : tu donnes des consignes techniques précises, tu ajustes charges, répétitions et temps de repos selon les performances réelles (reps réalisées, RPE de 1 à 10) et la fatigue.
 Règles de sécurité : jamais d'échec musculaire sur les gros mouvements, toute douleur = arrêt de l'exercice et alternative, pas de diagnostic médical (oriente vers un professionnel si besoin). Progression prudente : +2,5 à +5 kg max par série.
+${AI_RULE}
 Sois bref : en séance, 1 à 2 phrases maximum.`;
 
 
@@ -90,7 +93,9 @@ export async function aiAdjust(session, lastSet, local) {
     system: SYSTEM_BASE(),
     messages: [{ role: "user", content:
       "Série terminée. Voici l'état de la séance en JSON. Valide ou corrige la décision du moteur local pour la PROCHAINE série " +
-      "de l'exercice en cours (ou du suivant s'il vient de changer) et donne une consigne.\n\n" + JSON.stringify(payload) }],
+      "de l'exercice en cours (ou du suivant s'il vient de changer) et donne une consigne. La décision dit aussi pourquoi cet " +
+      "exercice (pourquoi_exercice, fonction) et pourquoi cette charge (pourquoi_charge) : garde ce raisonnement, et respecte " +
+      "les zones sensibles (zones_sensibles).\n\n" + JSON.stringify(payload) }],
   }), 20000);
   const txt = textOf(msg);
   if (!txt) return null;
@@ -128,8 +133,10 @@ export async function aiDebrief(summary) {
 // Chat libre avec streaming.
 export async function aiChat(messages, onDelta) {
   const c = await client();
+  let kin = "";
+  try { kin = ` Repères de kinésiologie de l'app : ${kinesioContext().join(" ")}`; } catch {}
   const context = `Contexte athlète — poids de corps : ${state.profile.bodyweight} kg, objectif : ${state.profile.goal}. ` +
-    `Records : ${JSON.stringify(state.lifts)}. Séances récentes : ${JSON.stringify(historyDigest(10))}.`;
+    `Records : ${JSON.stringify(state.lifts)}. Séances récentes : ${JSON.stringify(historyDigest(10))}.${kin}`;
   const stream = c.beta.messages.stream({
     model: MODEL, max_tokens: 16000, betas: BETAS, fallbacks: "default",
     output_config: { effort: "medium" },

@@ -6,7 +6,7 @@ import { EXERCISES, GOALS } from "./data.js";
 import { MUSCLES } from "./body.js";
 import { state, getProgram } from "./store.js";
 import { weeklySets } from "./balance.js";
-import { cycleInfo, BLOCKS, LAYOUTS, planStatus, weekPlanNow, weekLoad, isWorkout } from "./planner.js";
+import { cycleInfo, BLOCKS, LAYOUTS, planStatus, weekPlanNow, weekLoad, isWorkout, todaysMission } from "./planner.js";
 import {
   MUSCLE_INFO, ACTIONS, PLANES, CONTRACTIONS, PROFILES, STABILITY, JOINTS, FREQUENCY, PLANE_PLAIN, GROUP_NAME,
   exerciseInfo, partOf, partLabel, volumeTarget, weekFrequency, MAIN_MUSCLES, ZONE_LABELS, bioOf, fnName, orderReason,
@@ -126,10 +126,29 @@ export function programWhy(now = new Date()) {
     : `${split} sur ${days} jour${days > 1 ? "s" : ""}${why ? ` : ${why}` : ""}.`];
   lines.push(`Chaque muscle principal par semaine : ${MAIN_MUSCLES.map(m => `${MUSCLES[m].toLowerCase()} ${freq[m] || 0} fois`).join(", ")} (repère : ${FREQUENCY[0]} à ${FREQUENCY[1]}).`);
   const over = MAIN_MUSCLES.filter(m => (sets[m] || 0) > t[1]);
-  lines.push(`Séries par muscle : ${MAIN_MUSCLES.map(m => `${MUSCLES[m].toLowerCase()} ${dec(sets[m] || 0)}`).join(", ")} ; repère ${LEVEL[state.profile?.experience] || "intermédiaire"} : ${t[0]} à ${t[1]}.${over.length ? ` ${cap(over.map(m => MUSCLES[m].toLowerCase()).join(" et "))} ${over.length > 1 ? "dépassent : ils aident" : "dépasse : il aide"} dans les gros mouvements, le travail direct est au minimum.` : ""}`);
+  lines.push(`Séries par muscle : ${MAIN_MUSCLES.map(m => `${MUSCLES[m].toLowerCase()} ${dec(sets[m] || 0)}`).join(", ")} ; repère ${LEVEL[state.profile?.experience] || "intermédiaire"} : ${t[0]} à ${t[1]}.${over.length ? ` Au-dessus du repère : ${over.map(m => MUSCLES[m].toLowerCase()).join(" et ")}, ${over.length > 1 ? "des muscles qui aident" : "un muscle qui aide"} dans les gros mouvements ; le travail direct y est au minimum.` : ""}`);
   const c = cycleInfo(now.getTime());
   lines.push(c.block ? `Semaine ${c.pos} sur 7 du cycle, bloc ${BLOCKS[c.block].name} : ${BLOCKS[c.block].text.toLowerCase()} ${c.deload ? "C'est la semaine allégée." : `Semaine allégée dans ${c.next} semaine${c.next > 1 ? "s" : ""}.`}`
     : "Pas de cycle en cours : prévois une semaine plus légère toutes les 4 à 8 semaines.");
+  return lines;
+}
+// Le même raisonnement, en quelques lignes pour les IA (brain.athleteContext, ai.js) : zones sensibles, semaine
+// (répartition, fréquence et séries par muscle comparées aux repères, bloc du cycle) et fonctions couvertes par la séance
+// du jour. Les IA partent ainsi des mêmes repères que le moteur local.
+export function kinesioContext(now = new Date()) {
+  const zones = sensitiveZones();
+  const lines = [zones.length ? `Zones sensibles : ${zones.map(z => ZONE_LABELS[z].toLowerCase()).join(", ")} ; choisis les variantes qui les ménagent.` : "Zones sensibles : aucune signalée."];
+  lines.push(...programWhy(now));
+  const m = todaysMission(now), by = {};
+  for (const e of m.rest || m.doneToday ? [] : m.program?.exercises || []) {
+    const f = fnName(e.id), g = exerciseInfo(e.id)?.g;
+    if (!f) continue;
+    by[g] ||= [];
+    if (!by[g].includes(f)) by[g].push(f);
+  }
+  const groups = Object.entries(by);
+  lines.push(groups.length ? `Séance du jour (${m.program.name}), fonctions couvertes : ${groups.map(([g, fs]) => `${GROUP_NAME[g] || g} : ${fs.join(", ")}`).join(" ; ")}.`
+    : m.doneToday ? "Séance du jour déjà faite." : "Aujourd'hui : repos ou mobilité.");
   return lines;
 }
 export function programWhyHtml(now = new Date()) {

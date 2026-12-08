@@ -13,6 +13,7 @@ import { DIETS, localPlan, fromAiPlan, fitDay, planOk, shoppingList, totalsOf } 
 import { RATES, weeklyUpdate } from "./adaptive.js";
 import { newGoal, currentLevel, activeGoals, kindOf } from "./goals.js";
 import { planDayIndex } from "./nutriadapt.js";
+import { signature, stressOn, sensitiveZones, rankAlternatives, orderExercises, orderRank, isStrength, whyPick, swapWhy, EQUIP_ALLOWED, ZONE_LABELS, ZONE_NAMES } from "./kinesio.js";
 
 const DAYS = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"];
 const MEAL_IDS = { breakfast: 1, lunch: 1, dinner: 1, snack: 1 };
@@ -72,8 +73,9 @@ Nutrition
 - log_food, noter un repas : {"type":"log_food","meal":"breakfast|lunch|dinner|snack","items":[{"name":"Poulet","grams":150,"kcal":248,"protein":46,"carbs":0,"fat":5}]} ; remove_food, retirer du journal : {"type":"remove_food","name":"Coca","meal":"lunch","day":"today|yesterday"} ("all": true pour tous) ; edit_food, changer une quantité : {"type":"edit_food","name":"Riz","grams":150}
 - water, eau du jour en verres de 250 ml : {"type":"water","glasses":8} ou {"type":"water","add":2} ; log_weight, pesée du jour : {"type":"log_weight","kg":78.4}
 Entraînement
-- create_program, créer une séance : {"type":"create_program","name":"Jambes 45 min","exercises":[{"name":"Squat","sets":4,"reps":"6-8","rest":150},{"name":"Fente","sets":3,"reps":"10-12","rest":90}]}
-- edit_program, modifier une séance : {"type":"edit_program","program":"Push","add":[{"name":"Dips","sets":3,"reps":"8-10"}],"remove":["Écarté"],"replace":[{"from":"Squat","to":"Presse à cuisses"}],"rename":"Push lourd"} (une séance de l'app devient sa version perso) ; delete_program : {"type":"delete_program","program":"Ma séance"}
+- create_program, créer une séance : {"type":"create_program","name":"Jambes 45 min","exercises":[{"name":"Squat","sets":4,"reps":"6-8","rest":150,"why":"flexion du genou chargée : les quadriceps, en tête car c'est le plus lourd"},{"name":"Fente","sets":3,"reps":"10-12","rest":90}]}
+- edit_program, modifier une séance : {"type":"edit_program","program":"Push","add":[{"name":"Dips","sets":3,"reps":"8-10","why":"…"}],"remove":["Écarté"],"replace":[{"from":"Squat","to":"Presse à cuisses","why":"…"}],"rename":"Push lourd"} (une séance de l'app devient sa version perso) ; sans "to", l'app choisit le meilleur remplaçant (même fonction) ; delete_program : {"type":"delete_program","program":"Ma séance"}
+- "why" (facultatif) : la raison de l'exercice en une phrase, par la fonction du muscle ; l'app l'affiche sous son nom. L'app applique ses règles de kinésiologie : ce qui charge beaucoup une zone sensible est remplacé par sa variante qui la ménage, un doublon (même fonction, même position) est retiré, et les exercices sont rangés (gros mouvements d'abord, abdos à la fin).
 - week_plan, programme de la semaine : {"type":"week_plan","days":{"lundi":"Push","mercredi":"Pull","vendredi":"Legs","dimanche":"repos"}} ; regen_week, le refaire : {"type":"regen_week"}
 - set_goal : {"type":"set_goal","goal":"force|muscle|seche|forme","days":4} ; set_weight, charge de la prochaine séance : {"type":"set_weight","exercise":"Développé couché","weight":82.5}
 - add_goal, objectif chiffré sur plusieurs semaines : {"type":"add_goal","exercise":"Squat","target":140,"weeks":10} ; start_session : {"type":"start_session","program":"today|free|Push"}
@@ -209,8 +211,60 @@ function exItem(x) {
   const id = resolveExercise(x.id || x.name);
   if (!id) return null;
   const ex = EXERCISES[id], g = GOALS[state.profile.goal] || GOALS.muscle;
+  const why = String(x.why || "").replace(/\s+/g, " ").trim().slice(0, 200);
   return { id, sets: clampN(x.sets, 1, 8, 3), reps: parseReps(x.reps, ex), weight: ex.type === "load" ? clampN(x.weight, 0, 500, state.lifts[id]?.weight || 0) : 0,
-    rest: clampN(x.rest, 10, 300, g.accRest), rpe: clampN(x.rpe, 5, 10, g.rpe) };
+    rest: clampN(x.rest, 10, 300, g.accRest), rpe: clampN(x.rpe, 5, 10, g.rpe), ...(why ? { whyBio: why } : {}) };
+}
+
+/* ---------- Les séances de l'IA passent par les règles du moteur local (kinesio.js) ---------- */
+// Les mêmes que pour les séances générées : une zone sensible très chargée → la variante qui la ménage (même fonction
+// d'abord), pas deux exercices de même fonction et même position (signature), et l'ordre de la séance. La raison de
+// chaque choix suit l'exercice (whyBio) : celle de l'IA si elle l'a donnée, sinon celle de l'app.
+const allowedEquip = () => EQUIP_ALLOWED[state.profile?.equipment] || null;
+// Le même réglage pour un autre exercice : sa charge connue, des secondes s'il se tient dans le temps
+function asItem(x, id) {
+  const ex = EXERCISES[id], was = EXERCISES[x.id]?.type;
+  const reps = ex.type === "time" && was !== "time" ? [30, 45] : ex.type !== "time" && was === "time" ? [8, 12] : x.reps;
+  return { ...x, id, reps, weight: ex.type === "load" ? state.lifts[id]?.weight || 0 : 0 };
+}
+// → { items, notes } ; keep : les exercices déjà dans la séance (pour les doublons et les remplaçants)
+const twinOf = (id, pool) => pool.find(k => signature(k) === signature(id));
+const twinNote = (id, twin) => (twin === id ? `${EXERCISES[id].name} en double, retiré` : `${EXERCISES[id].name} retiré : même fonction et même position que ${EXERCISES[twin].name}`);
+function vetExercises(list, keep = []) {
+  const zones = sensitiveZones(), out = [], notes = [], asked = [];
+  for (let x of list) {
+    // doublon de ce qui est demandé : le même exercice, ou la même fonction dans la même position
+    let twin = twinOf(x.id, [...keep, ...asked]);
+    if (twin) { notes.push(twinNote(x.id, twin)); continue; }
+    asked.push(x.id);
+    const z = zones.find(k => stressOn(x.id, k) >= 2);
+    if (z) {
+      const alt = rankAlternatives(x.id, { zone: z, allowed: allowedEquip(), exclude: [...keep, ...list.map(i => i.id), ...out.map(o => o.id)] })[0];
+      if (alt) {
+        notes.push(`${EXERCISES[x.id].name} → ${EXERCISES[alt.id].name} (${ZONE_LABELS[z].toLowerCase()} sensible)`);
+        x = { ...asItem(x, alt.id), whyBio: whyPick(alt.id, [`spare:${z}:${x.id}`]) };
+      } else notes.push(`${EXERCISES[x.id].name} charge beaucoup ${ZONE_NAMES[z]}, sensible : rien de plus doux pour ce mouvement, charge légère`);
+    }
+    // le remplaçant ne double pas un exercice déjà là
+    twin = twinOf(x.id, [...keep, ...out.map(o => o.id)]);
+    if (twin) { notes.push(twinNote(x.id, twin)); continue; }
+    out.push(x);
+  }
+  return { items: out, notes };
+}
+// L'ordre d'une nouvelle séance : l'échauffement du début reste en tête, puis gros mouvements d'abord, abdos à la fin
+function sessionOrder(items) {
+  let k = 0;
+  while (k < items.length && !isStrength(items[k].id)) k++;
+  const rest = items.slice(k), ids = orderExercises(rest.map(e => e.id));
+  return [...items.slice(0, k), ...ids.map(id => rest.find(e => e.id === id))];
+}
+// Où ajouter un exercice dans une séance existante sans déplacer les autres : avant le premier de rang plus élevé
+function insertIndex(items, id) {
+  let k = 0;
+  while (k < items.length && !isStrength(items[k].id)) k++;
+  const at = items.findIndex((e, i) => i >= k && orderRank(e.id) > orderRank(id));
+  return at < 0 ? items.length : at;
 }
 
 /* ---------- Libellés (boutons à valider, et ce qui a été fait) ---------- */
@@ -264,13 +318,16 @@ function run(a, created) {
 
     /* — Entraînement — */
     case "create_program": {
-      const exercises = [], missing = [];
-      for (const x of (Array.isArray(a.exercises) ? a.exercises : []).slice(0, 15)) { const e = exItem(x); if (e) exercises.push(e); else missing.push(x.name || x.id); }
-      if (!exercises.length) return { ok: false, text: "Aucun exercice reconnu pour cette séance." };
+      const raw = [], missing = [];
+      for (const x of (Array.isArray(a.exercises) ? a.exercises : []).slice(0, 15)) { const e = exItem(x); if (e) raw.push(e); else missing.push(x.name || x.id); }
+      if (!raw.length) return { ok: false, text: "Aucun exercice reconnu pour cette séance." };
+      // les règles du moteur local : zones sensibles, doublons, ordre
+      const { items, notes } = vetExercises(raw), exercises = sessionOrder(items);
+      if (exercises.some((e, i) => e !== items[i])) notes.push("rangés : gros mouvements d'abord, abdos à la fin");
       const prog = { id: "c" + Date.now() + Math.floor(Math.random() * 1000), name: String(a.name || "Séance du coach").slice(0, 40), tag: "Créée par le coach", accent: "red", exercises };
       state.customPrograms.push(prog);
       created[norm(prog.name)] = prog.id;
-      return { ok: true, programId: prog.id, text: `Séance « ${prog.name} » créée (${exercises.length} exercices)${missing.length ? ` ; pas trouvé : ${missing.join(", ")}` : ""}.` };
+      return { ok: true, programId: prog.id, text: `Séance « ${prog.name} » créée (${exercises.length} exercices)${notes.length ? ` ; ${notes.join(" ; ")}` : ""}${missing.length ? ` ; pas trouvé : ${missing.join(", ")}` : ""}.` };
     }
     case "edit_program": {
       let prog = (created[norm(a.program || "")] && state.customPrograms.find(x => x.id === created[norm(a.program)])) || resolveProgram(a.program);
@@ -283,22 +340,46 @@ function run(a, created) {
         for (const [d, id] of Object.entries(state.weekPlan || {})) if (id === prog.id) state.weekPlan[d] = copy.id;
         prog = copy;
       } else prog = own;
+      const notes = [];
       for (const r of (Array.isArray(a.replace) ? a.replace : []).slice(0, 10)) {
-        const from = resolveExercise(r.from), to = resolveExercise(r.to), i = prog.exercises.findIndex(e => e.id === from);
-        if (i < 0 || !to) { missing.push(r.from); continue; }
-        const ex = EXERCISES[to];
-        prog.exercises[i] = { ...prog.exercises[i], id: to, weight: ex.type === "load" ? state.lifts[to]?.weight || 0 : 0, ...(ex.type === "time" ? { reps: [30, 45] } : {}) };
-        done.push(`${EXERCISES[from].name} → ${ex.name}`);
+        const from = resolveExercise(r.from), i = prog.exercises.findIndex(e => e.id === from);
+        if (i < 0) { missing.push(r.from); continue; }
+        const others = prog.exercises.filter((_, k) => k !== i).map(e => e.id);
+        // sans cible reconnue, ou une cible déjà dans la séance : le meilleur remplaçant du moteur local (même fonction
+        // d'abord), qui ne double aucun autre exercice
+        let to = resolveExercise(r.to);
+        const asked = to, dup = to && twinOf(to, others);
+        if (!to || dup) {
+          to = rankAlternatives(from, { exclude: others, allowed: allowedEquip() }).find(x => !twinOf(x.id, others))?.id;
+          if (to && r.to) notes.push(dup ? `${EXERCISES[asked].name} déjà dans la séance : ${EXERCISES[to].name}, le plus proche par la fonction`
+            : `« ${String(r.to).slice(0, 40)} » inconnu : ${EXERCISES[to].name}, le plus proche par la fonction`);
+        }
+        if (!to) { missing.push(r.to || r.from); continue; }
+        const why = (to === asked && String(r.why || "").replace(/\s+/g, " ").trim().slice(0, 200)) || swapWhy(to, from) || null;
+        const v = vetExercises([{ ...asItem(prog.exercises[i], to), whyBio: why }], others);
+        notes.push(...v.notes);
+        if (!v.items.length) continue;
+        prog.exercises[i] = v.items[0];
+        done.push(`${EXERCISES[from].name} → ${EXERCISES[v.items[0].id].name}`);
       }
       for (const name of (Array.isArray(a.remove) ? a.remove : a.remove ? [a.remove] : []).slice(0, 10)) {
         const id = resolveExercise(name), before = prog.exercises.length;
         prog.exercises = prog.exercises.filter(e => e.id !== id);
         if (prog.exercises.length < before) done.push(`− ${EXERCISES[id].name}`); else missing.push(name);
       }
-      for (const x of (Array.isArray(a.add) ? a.add : []).slice(0, 10)) { const e = exItem(x); if (e) { prog.exercises.push(e); done.push(`+ ${EXERCISES[e.id].name}`); } else missing.push(x.name); }
+      for (const x of (Array.isArray(a.add) ? a.add : []).slice(0, 10)) {
+        const e = exItem(x);
+        if (!e) { missing.push(x.name); continue; }
+        const v = vetExercises([e], prog.exercises.map(y => y.id));
+        notes.push(...v.notes);
+        if (!v.items.length) continue;
+        // à sa place dans la séance, sans déplacer tes autres exercices
+        prog.exercises.splice(insertIndex(prog.exercises, v.items[0].id), 0, v.items[0]);
+        done.push(`+ ${EXERCISES[v.items[0].id].name}`);
+      }
       if (a.rename) { prog.name = String(a.rename).slice(0, 40); done.push(`nom : ${prog.name}`); }
-      if (!done.length) return { ok: false, text: `Rien changé dans « ${prog.name} »${missing.length ? ` (pas trouvé : ${missing.join(", ")})` : ""}.` };
-      return { ok: true, programId: prog.id, text: `Séance « ${prog.name} » : ${done.join(", ")}${missing.length ? ` ; pas trouvé : ${missing.join(", ")}` : ""}.` };
+      if (!done.length) return { ok: false, text: `Rien changé dans « ${prog.name} »${notes.length ? ` (${notes.join(" ; ")})` : ""}${missing.length ? ` (pas trouvé : ${missing.join(", ")})` : ""}.` };
+      return { ok: true, programId: prog.id, text: `Séance « ${prog.name} » : ${done.join(", ")}${notes.length ? ` ; ${notes.join(" ; ")}` : ""}${missing.length ? ` ; pas trouvé : ${missing.join(", ")}` : ""}.` };
     }
     case "delete_program": {
       const prog = state.customPrograms.find(x => x.id === resolveProgram(a.program)?.id);

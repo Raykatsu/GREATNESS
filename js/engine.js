@@ -6,7 +6,7 @@ import { warmupSets, warmupText } from "./warmup.js";
 import { state, e1rm, lastPerformance, exerciseHistory } from "./store.js";
 import { recovery, exerciseReady, programStrain } from "./recovery.js";
 import { goalFix } from "./goals.js";
-import { BLOCKED_TIP, likelyZone, spareAlternative, stabilizerSwap, guidedVariant, zoneMemory, EQUIP_ALLOWED, exerciseInfo, ZONE_LABELS, bioOf, bioSpoken } from "./kinesio.js";
+import { BLOCKED_TIP, likelyZone, spareAlternative, stabilizerSwap, guidedVariant, zoneMemory, EQUIP_ALLOWED, exerciseInfo, ZONE_LABELS, bioOf, bioSpoken, fnName, sensitiveZones } from "./kinesio.js";
 import { addMemory } from "./memory.js";
 
 const round = (v, step) => Math.max(0, Math.round(v / step) * step);
@@ -534,10 +534,19 @@ export class Session {
     return changed;
   }
 
+  // La décision du moteur local après une série, que l'IA (ai.aiAdjust) valide ou corrige : repos, charge et objectif de
+  // la prochaine série, et pourquoi cet exercice (sa fonction) et cette charge, pour qu'elle raisonne pareil
+  localDecision(rest = 0) {
+    const n = this.current;
+    if (!n) return { repos_s: rest, exercice: null };
+    return { repos_s: rest, exercice: n.name, prochaine_charge_kg: n.weight, prochain_objectif: n.goal, pourquoi_exercice: bioOf(n.id, n.whyBio) || null,
+      fonction: fnName(n.id) || null, pourquoi_charge: n.adjust?.why || n.why || null, zones_sensibles: sensitiveZones().map(z => ZONE_LABELS[z]) };
+  }
+
   snapshot() {
     return {
       programme: this.program.name, minutes: Math.round(this.elapsed / 60), fatigue_pct: Math.round(this.fatigue), forme: this.verdict.label,
-      exercices: this.plan.map(e => ({ nom: e.name, type: e.type, series_prevues: e.sets, cible: e.reps, rpe_cible: e.rpe,
+      exercices: this.plan.map(e => ({ nom: e.name, fonction: fnName(e.id) || undefined, type: e.type, series_prevues: e.sets, cible: e.reps, rpe_cible: e.rpe,
         charge_kg: e.weight, objectif: e.goal, statut: e.status, series: e.done })),
       exercice_en_cours: this.current?.name || null,
     };

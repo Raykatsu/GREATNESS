@@ -660,15 +660,20 @@ export function chooseExercises(pools, { count, goal = "muscle", rec = null, low
 
 // L'ordre de la séance : gros mouvements libres d'abord, puis les autres polyarticulaires, les isolations, le gainage et
 // les abdos à la fin (on n'épuise jamais un muscle qui aide avant le mouvement où il aide) ; le reste garde son ordre
+export const orderRank = id => {
+  const i = exerciseInfo(id);
+  if (!i?.strength) return 5;
+  if (i.g === "abdos") return 4;
+  return i.big ? 0 : i.multi ? 1 : i.iso ? 3 : 2;
+};
 export function orderExercises(ids) {
-  const rank = id => {
-    const i = exerciseInfo(id);
-    if (!i?.strength) return 5;
-    if (i.g === "abdos") return 4;
-    return i.big ? 0 : i.multi ? 1 : i.iso ? 3 : 2;
-  };
+  const rank = orderRank;
   return ids.map((id, k) => [id, rank(id), k]).sort((a, b) => a[1] - b[1] || a[2] - b[2]).map(x => x[0]);
 }
+
+// La règle commune aux IA du coach (ai.js, brain.js, fonction « coach » sur Supabase) : choisir comme le moteur local,
+// et le dire en une phrase
+export const AI_RULE = "Quand tu choisis, remplaces ou retires un exercice, justifie-le en une phrase par la fonction du muscle (action articulaire, plan, position) et respecte les zones sensibles.";
 
 // Pourquoi cet exercice, en une phrase : « Développé incliné : vise le haut des pecs, que le couché touche peu. »
 export function roleSentence(id) {
