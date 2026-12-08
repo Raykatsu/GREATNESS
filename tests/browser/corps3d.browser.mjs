@@ -49,7 +49,9 @@ test("corps 3D : ouverture depuis le manuel, muscle touché, retour à ses exerc
 test("démos en 3D : le corps fait le mouvement, bascule 3D ↔ dessin", { timeout: 180000 }, async () => {
   const app = await openApp();
   const { page, errors } = app;
-  const box = sel => page.$eval(sel, e => { const r = e.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) }; });
+  // cadres relevés d'un seul coup : juste après l'ouverture, la feuille peut attendre son entrée (tout son contenu est
+  // alors une hauteur de feuille plus bas) ; deux relevés séparés tomberaient de part et d'autre de ce départ
+  const boxes = (...sels) => page.evaluate(sels => sels.map(s => { const r = document.querySelector(s).getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) }; }), sels);
   try {
     await signup(page, "demo3d", "1357");
     // pour comprendre un échec : avertissements de la 3D et de WebGL (contexte perdu…) et chronologie de la 3D
@@ -75,7 +77,8 @@ test("démos en 3D : le corps fait le mouvement, bascule 3D ↔ dessin", { timeo
       const st = await page.evaluate(() => ({ is3d: !!document.querySelector(".demo-stage.is-3d"), anim: getComputedStyle(document.querySelector(".demo-anim")).visibility }));
       assert.deepEqual(st, { is3d: true, anim: "hidden" }, `${id} : ${await why()}`);
       assert.equal(await page.$eval(".demo-3d", e => e.hidden), false);
-      assert.deepEqual(await box(".demo-3d"), await box(".demo-anim"));
+      const [b3d, b2d] = await boxes(".demo-3d", ".demo-anim");
+      assert.deepEqual(b3d, b2d, `${id} : la 3D se pose exactement sur le dessin`);
       assert.equal(await page.getAttribute("#dm-3dt", "aria-pressed"), "true");
       assert.equal(await page.$eval(".demo-fail", e => e.hidden), true);
       // lecture : le corps bouge, puis retour au dessin et à la 3D
