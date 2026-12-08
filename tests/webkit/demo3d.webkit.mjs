@@ -24,14 +24,17 @@ test("WebKit (Safari) : les démos s'affichent en 3D", { timeout: 300000 }, asyn
     await ctx.route("**/__wk.html", r => r.fulfill({ contentType: "text/html",
       body: `<!doctype html><html lang="fr" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/css/style.css"></head><body></body></html>` }));
     const page = await ctx.newPage();
-    const errors = [];
+    const errors = [], logs = [];
     page.on("pageerror", e => errors.push(e.message));
+    page.on("console", m => { if (["warning", "error"].includes(m.type())) logs.push(`${m.type()} : ${m.text().split("\n")[0]}`); });
     await page.goto(srv.url + "__wk.html");
     const info = await page.evaluate(() => {
       const c = document.createElement("canvas"), gl = c.getContext("webgl2") || c.getContext("webgl");
       if (!gl) return null;
       const dbg = gl.getExtension("WEBGL_debug_renderer_info");
-      return { version: gl.getParameter(gl.VERSION), renderer: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER), uniforms: gl.getParameter(gl.MAX_VERTEX_UNIFORM_VECTORS) };
+      const out = { version: gl.getParameter(gl.VERSION), renderer: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER), uniforms: gl.getParameter(gl.MAX_VERTEX_UNIFORM_VECTORS) };
+      gl.getExtension("WEBGL_lose_context")?.loseContext(); // rendu tout de suite à la carte graphique
+      return out;
     });
     console.log(`WebKit ${browser.version()} · ${info ? `${info.version} · ${info.renderer} · ${info.uniforms} vecteurs` : "sans WebGL"}`);
     if (!info) { t.skip("WebGL indisponible dans ce WebKit (machine de test sans carte graphique)"); return; }
@@ -56,12 +59,21 @@ test("WebKit (Safari) : les démos s'affichent en 3D", { timeout: 300000 }, asyn
     }, IDS);
     assert.deepEqual(fails, [], "la 3D échoue dans WebKit");
 
-    // 2. la vraie feuille de démo passe en 3D (pas d'encart « La 3D n'a pas pu s'afficher »)
+    // 2. la vraie feuille de démo passe en 3D et y reste (pas d'encart « La 3D n'a pas pu s'afficher ») ; l'état est
+    // relevé 10 fois par seconde pendant 5 s : une 3D perdue puis remontée se voit (3 = 3D, 2 = dessin, F = échec)
     for (const id of ["squat", "face_pull"]) {
+      const l0 = logs.length;
       await page.evaluate(id => { document.querySelectorAll(".sheet-wrap").forEach(n => n.remove()); return import("/js/demo.js").then(m => m.openDemo(id)); }, id);
       await page.waitForSelector(".demo-stage.is-3d, .demo-fail:not([hidden])", { timeout: 60000 });
+      const seq = [];
+      for (let i = 0; i < 50; i++) {
+        seq.push(await page.evaluate(() => (document.querySelector(".demo-stage.is-3d") ? "3" : document.querySelector(".demo-fail:not([hidden])") ? "F" : "2")));
+        await new Promise(r => setTimeout(r, 100));
+      }
+      console.log(`${id} : ${seq.join("")}${logs.length > l0 ? `\n  ${logs.slice(l0).join("\n  ")}` : ""}`);
       const why = await page.$eval(".demo-fail", e => (e.hidden ? "" : e.innerText.trim()));
       assert.equal(why, "", `démo ${id}`);
+      assert.ok(seq.slice(-10).every(c => c === "3"), `démo ${id} : la 3D reste affichée (${seq.join("")})`);
       assert.equal(await page.$eval(".demo-3d", c => getComputedStyle(c).display), "block");
       assert.equal(await page.$eval(".demo-anim", e => getComputedStyle(e).visibility), "hidden");
     }

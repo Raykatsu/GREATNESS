@@ -6760,4 +6760,5 @@ export default {
   "au premier dessin": "on the first frame",
   "le premier dessin est vide": "the first frame is empty",
   "vecteurs pour": "vectors for",
+  "Démo 3D : contexte WebGL perdu": "3D demo: WebGL context lost",
 };

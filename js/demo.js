@@ -152,6 +152,7 @@ export function openDemo(id) {
   };
   // contexte perdu en route (application passée en arrière-plan, mémoire graphique reprise) : on remonte la démo
   const lost = () => {
+    console.warn("Démo 3D : contexte WebGL perdu" + (relost < 2 ? ", nouvel essai" : ""));
     v3 = null; show3d(false);
     if (closed || !want3d) return;
     if (relost++ < 2) setTimeout(start3d, 300);
