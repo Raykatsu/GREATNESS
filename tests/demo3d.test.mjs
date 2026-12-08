@@ -4,18 +4,21 @@
 // élévations latérales, pieds au sol debout). Les mains : fermées autour de la barre ou de la poignée (prise pronation,
 // supination ou neutre selon l'exercice), à plat au sol aux pompes, réunies sur un objet tenu à deux mains ; l'avant-bras
 // ne tourne jamais au-delà du possible. Le fichier du corps porte bien deux os, un poids et la part de vrille par sommet.
+// Le matériel : faces tournées vers l'extérieur (sinon l'éclairage s'inverse), barre olympique aux cotes réelles (disques
+// symétriques, moyeux, colliers), haltères hexagonaux, kettlebell sous la main, pile de plaques qui monte à l'effort,
+// banc posé au sol ; chaque pièce a son maillage et sa matière.
 import "./setup.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { MOVES } from "../js/moves.js";
-import { lift, retarget, prepRig, boneData, gearOf, bounds, arc, frame, axisAngle, quatOf, gripOf, SCALE } from "../js/demo3d.js";
+import { lift, retarget, prepRig, boneData, gearOf, bounds, arc, frame, axisAngle, quatOf, gripOf, forDemo, gearMeshes, GEAR_COL, GEAR_MAT, SCALE } from "../js/demo3d.js";
 
 const meta = JSON.parse(fs.readFileSync(new URL("../assets/anatomy/body.json", import.meta.url), "utf8"));
 const R0 = prepRig(meta), I = R0.I;
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 const dir = (a, b) => { const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], l = Math.hypot(...d); return d.map(x => x / l); };
-const withGrip = id => ({ ...MOVES[id], grip: gripOf(id) });
+const withGrip = id => forDemo(MOVES[id], id); // comme dans l'app : prise et accessoire au bout du câble
 const pose = (id, p) => { const J = lift(withGrip(id), p); return { J, ...retarget(R0, J) }; };
 const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const apply = (R, v) => [R[0] * v[0] + R[1] * v[1] + R[2] * v[2], R[3] * v[0] + R[4] * v[1] + R[5] * v[2], R[6] * v[0] + R[7] * v[1] + R[8] * v[2]];
@@ -188,4 +191,79 @@ test("body.bin : deux os, un poids et la vrille par sommet ; les os du squelette
   assert.equal(rigid, bones, "un os du squelette suit un seul segment");
   assert.ok(twist > 2000, `sommets de l'avant-bras ${twist}`);
   for (let k = 0; k < 24; k++) assert.ok(used.has(31 + k), `phalange ${k} sans sommet`);
+});
+
+const gearAt = (id, p) => { const ps = pose(id, p); return gearOf(withGrip(id), R0, ps, ps.J); };
+const axisOf = g => { const l = Math.hypot(g.m[0], g.m[3], g.m[6]); return [g.m[0] / l, g.m[3] / l, g.m[6] / l]; };
+const lenOf = g => Math.hypot(g.m[0], g.m[3], g.m[6]);
+const radOf = g => Math.hypot(g.m[1], g.m[4], g.m[7]);
+
+test("matériel : chaque maillage a ses faces tournées vers l'extérieur, comme ses normales", () => {
+  for (const [k, m] of Object.entries(gearMeshes())) {
+    let n = 0;
+    for (let t = 0; t < m.idx.length; t += 3) {
+      const [a, b, c] = [m.idx[t], m.idx[t + 1], m.idx[t + 2]].map(i => [m.pos[i * 3], m.pos[i * 3 + 1], m.pos[i * 3 + 2]]);
+      const e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+      const g = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+      if (Math.hypot(...g) < 1e-9) continue; // triangle plat (sur l'axe)
+      const nv = [0, 1, 2].map(j => [m.idx[t], m.idx[t + 1], m.idx[t + 2]].reduce((s, i) => s + m.nor[i * 4 + j], 0));
+      assert.ok(dot3(g, nv) > 0, `${k} : triangle ${t / 3} à l'envers`);
+      n++;
+    }
+    assert.ok(n > 10, `${k} : ${n} triangles`);
+    for (let i = 0; i < m.nor.length; i += 4) assert.ok(Math.abs(Math.hypot(m.nor[i], m.nor[i + 1], m.nor[i + 2]) - 1) < 1e-6, `${k} : normale ${i / 4}`);
+  }
+});
+
+test("matériel : chaque pièce de chaque exercice a son maillage et sa matière", () => {
+  const meshes = gearMeshes(), kinds = new Set(), cols = new Set();
+  for (const id of Object.keys(MOVES)) for (const p of [0, 0.5, 1]) for (const g of gearAt(id, p)) {
+    assert.ok(meshes[g.k], `${id} : pièce « ${g.k} » sans maillage`);
+    assert.ok(GEAR_COL[g.col] && GEAR_MAT[g.col], `${id} : matière « ${g.col} » inconnue`);
+    kinds.add(g.k); cols.add(g.col);
+  }
+  for (const k of ["plate", "hex", "bell", "pulley", "tire"]) assert.ok(kinds.has(k), `aucun exercice ne montre « ${k} »`);
+  for (const c of ["chrome", "knurl", "iron", "stack", "wood"]) assert.ok(cols.has(c), `aucune pièce en « ${c} »`);
+});
+
+test("matériel : barre olympique (manche, moletage, manchons, deux disques à moyeu et un collier de chaque côté)", () => {
+  const gear = gearAt("deadlift", 0), bar = gear.find(g => g.k === "cyl" && g.col === "metal" && lenOf(g) > 1);
+  const ax = axisOf(bar), along = g => dot3([g.c[0] - bar.c[0], g.c[1] - bar.c[1], g.c[2] - bar.c[2]], ax);
+  const plates = gear.filter(g => g.k === "plate").sort((a, b) => along(a) - along(b));
+  assert.equal(plates.length, 4);
+  assert.ok(Math.abs(along(plates[0]) + along(plates[3])) < 1e-6 && Math.abs(along(plates[1]) + along(plates[2])) < 1e-6, "disques symétriques");
+  assert.ok(Math.abs(Math.abs(along(plates[1])) - 0.7175) < 1e-3, "grand disque contre l'épaulement (0,69 m du milieu)");
+  assert.ok(radOf(plates[1]) > radOf(plates[0]) && plates.every(g => Math.abs(dot3(axisOf(g), ax)) > 0.999), "grand disque dedans, petit dehors, dans l'axe");
+  for (const pl of plates) assert.ok(gear.some(g => g.col === "chrome" && Math.abs(along(g) - along(pl)) < 1e-6 && radOf(g) < radOf(pl) * 0.4 && lenOf(g) > lenOf(pl)), "moyeu en métal");
+  const out = Math.max(...plates.map(g => Math.abs(along(g))));
+  assert.equal(gear.filter(g => g.col === "chrome" && Math.abs(along(g)) > out && radOf(g) === 0.04).length, 2, "un collier de chaque côté");
+  assert.equal(gear.filter(g => g.col === "knurl").length, 2, "moletage sous les mains");
+  // le sol : disques posés (le bas du grand disque au ras du sol, au départ du soulevé de terre)
+  assert.ok(Math.abs(plates[1].c[1] - radOf(plates[1])) < 0.06, `disque au sol (${(plates[1].c[1] - radOf(plates[1])).toFixed(3)})`);
+});
+
+test("matériel : haltères hexagonaux dans le poing, kettlebell qui pend sous la main", () => {
+  const ps = pose("curl", 0.5), gear = gearOf(withGrip("curl"), R0, ps, ps.J);
+  for (const s of ["r", "l"]) {
+    const heads = gear.filter(g => g.k === "hex" && dist(g.c, ps.grip[s]) < 0.15);
+    assert.equal(heads.length, 2, `curl ${s} : deux têtes`);
+    const mid = heads[0].c.map((x, i) => (x + heads[1].c[i]) / 2);
+    assert.ok(dist(mid, ps.grip[s]) < 1e-6, `curl ${s} : la poignée passe dans le poing`);
+    assert.ok(Math.abs(dot3(dir(heads[0].c, heads[1].c), ps.gax[s])) > 0.999, `curl ${s} : têtes dans l'axe de la prise`);
+  }
+  const kp = pose("kb_swing", 0.5), kg = gearOf(withGrip("kb_swing"), R0, kp, kp.J), bell = kg.find(g => g.k === "bell");
+  assert.ok(bell && bell.col === "iron", "boule en fonte");
+  const hand = kp.grip.r.map((x, i) => (x + kp.grip.l[i]) / 2), d = dist(bell.c, hand);
+  assert.ok(d > 0.14 && d < 0.2, `boule à ${d.toFixed(3)} m de la poignée`);
+});
+
+test("matériel : la pile de plaques monte pendant l'effort, le banc tient sur ses pieds", () => {
+  const stack = p => gearAt("lat_pull", p).filter(g => g.col === "stack").map(g => g.c[1]).sort((a, b) => a - b);
+  const s0 = stack(0), s1 = stack(1);
+  assert.equal(s0.length, 12);
+  assert.ok(s0.slice(0, 7).every((y, i) => Math.abs(y - s1[i]) < 1e-9), "le bas de la pile ne bouge pas");
+  assert.ok(s1[11] - s0[11] > 0.15, `le haut de la pile monte (${(s1[11] - s0[11]).toFixed(3)} m)`);
+  const bench = gearAt("bench", 0.5), feet = bench.filter(g => g.k === "box" && g.col === "frame" && g.c[1] < 0.03);
+  assert.ok(feet.length >= 2, "barres d'appui au sol");
+  assert.ok(bench.filter(g => g.k === "box" && g.col === "frame" && g.c[1] > 0.1 && Math.abs(g.c[1] - Math.hypot(g.m[1], g.m[4], g.m[7]) / 2) < 1e-6).length >= 2, "montants qui touchent le sol");
 });

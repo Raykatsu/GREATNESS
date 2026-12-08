@@ -151,6 +151,7 @@ export function lift(move, p) {
   const J = move.view === "front" ? liftFront(move, p) : liftSide(move, p);
   J.hands = handPlan(move, J);
   J.grip = move.grip || "over";
+  J.p = p; // avancement du geste (la pile de plaques monte avec)
   return J;
 }
 
@@ -189,7 +190,7 @@ export function handPlan(move, J) {
       if (g.rel == null) set(s === "r" ? "l" : "r", { mode: "grip", rb: RB.kb, axis: side ? lateral : null }); // à deux mains
     } else if (g.k === "cable" || g.k === "band") {
       if (side ? g.to === "W" : !["A", "K"].includes(g.to) && !g.ankles) {
-        if (side || !g.from) both({ mode: "grip", rb: RB[g.k] });
+        if (side || !g.from) both({ mode: "grip", rb: RB[g.k], ...(["lat", "bar"].includes(move.att) ? { axis: across } : {}) });
         else (g.to || ["WL", "WR"]).forEach(t => set(front(t), { mode: "grip", rb: RB[g.k] }));
       }
     } else if (g.k === "line") { if (refName(g.to) === "W") both({ mode: "grip", rb: RB.line, axis: side ? lateral : null }); }
@@ -506,22 +507,100 @@ export function boneData(R0, pose, out) {
 }
 
 /* ---------- Le matériel ---------- */
-// Chaque pièce : { k: "cyl" (axe x local) | "box", m: matrice 3 × 3 (orientation × taille), c: centre, col: "metal" | "pad" | "floor" }
+// Chaque pièce : { k: "cyl" (axe x local) | "box", m: matrice 3 × 3 (orientation × taille), c: centre, col: couleur (GEAR_COL) ;
+// nb : hors cadrage (poste à poulie, mur, bout des battle ropes) ; cut : [z, demi-largeur, hauteur] d'un mur face à
+// l'axe z, coupé quand il passe entre la caméra et le corps }
 const cylBetween = (a, b, r, col = "metal") => { const d = sub(b, a), l = len(d); return { k: "cyl", c: mid(a, b), m: mm(arc([1, 0, 0], d), [l, 0, 0, 0, r, 0, 0, 0, r]), col }; };
 const cylAlong = (c, axis, l, r, col = "metal") => ({ k: "cyl", c, m: mm(arc([1, 0, 0], axis), [l, 0, 0, 0, r, 0, 0, 0, r]), col });
 const box = (c, Rm, sx, sy, sz, col = "pad") => ({ k: "box", c, m: mm(Rm, [sx, 0, 0, 0, sy, 0, 0, 0, sz]), col });
-function barbell(c, axis, half = 1.0, r = 0.2) {
+// Barre olympique (2,2 m, cotes réelles) : manche (la main se ferme dessus) moleté sous les mains, épaulements,
+// manchons chromés ; un grand disque (rayon r, celui du dessin) et un plus petit, en caoutchouc à rebord, moyeu en
+// métal ; un collier pour les tenir
+function barbell(c, axis, r = 0.2) {
   axis = unit(axis);
-  const out = [cylAlong(c, axis, half * 2, 0.014)];
+  const at = (x, l, rad, col, k = "cyl") => ({ ...cylAlong(add(c, scl(axis, x)), axis, l, rad, col), k });
+  const out = [at(0, 1.34, 0.014, "metal")];
+  const t1 = 0.055, t2 = 0.045, r2 = r * 0.78, x1 = 0.69 + t1 / 2, x2 = 0.694 + t1 + t2 / 2, xc = 0.702 + t1 + t2 + 0.0125;
   for (const s of [-1, 1]) {
-    out.push(cylAlong(add(c, scl(axis, s * half * 0.62)), axis, 0.05, r, "plate"), cylAlong(add(c, scl(axis, s * half * 0.68)), axis, 0.035, r * 0.82, "plate"));
-    out.push(cylAlong(add(c, scl(axis, s * half * 0.55)), axis, 0.03, 0.03));
+    out.push(at(s * 0.415, 0.41, 0.0143, "knurl"), at(s * 0.675, 0.03, 0.034, "chrome"), at(s * 0.895, 0.41, 0.025, "chrome"));
+    out.push(at(s * x1, t1, r, "plate", "plate"), at(s * x1, t1 + 0.006, r * 0.3, "chrome"));
+    out.push(at(s * x2, t2, r2, "plate", "plate"), at(s * x2, t2 + 0.006, r2 * 0.36, "chrome"));
+    out.push(at(s * xc, 0.025, 0.04, "chrome"));
   }
   return out;
 }
+// élastique, corde : une courbe qui fléchit de « sag » mètres vers le bas en son milieu, faite de segments
+function strand(a, b, r, col, sag = 0.02, n = 6) {
+  const c = add(mid(a, b), [0, -2 * sag, 0]), out = [];
+  let prev = a;
+  for (let i = 1; i <= n; i++) { const t = i / n, u = 1 - t, p = add(add(scl(a, u * u), scl(c, 2 * u * t)), scl(b, t * t)); out.push(cylBetween(prev, p, r, col)); prev = p; }
+  return out;
+}
+const polyline = (pts, r, col) => pts.slice(1).map((p, i) => cylBetween(pts[i], p, r, col));
+// poste à poulie : deux montants de part et d'autre (le corps reste visible de face), une traverse en haut, une à la
+// hauteur de la poulie, et la potence jusqu'à la poulie quand elle avance au-dessus du sportif ; single : une colonne
+// (poulies sur le côté du corps : vis-à-vis, Pallof)
+// Le poste ne compte pas dans le cadrage (nb) : le sportif reste grand à l'écran, le haut du poste peut sortir du cadre.
+// un mur (cut) qui passe entre la caméra et le centre du corps : on ne le dessine pas, il cacherait le mouvement
+function masks(g, eye, at) {
+  if (!g.cut) return false;
+  const [z, hx, top] = g.cut, a = eye[2] - z, b = at[2] - z;
+  if (a * b >= 0) return false;
+  const t = a / (a - b), x = eye[0] + (at[0] - eye[0]) * t, y = eye[1] + (at[1] - eye[1]) * t;
+  return Math.abs(x - g.c[0]) < hx && y > 0 && y < top;
+}
+function tower(x, z, top, pulley, single = false, rise = 0) {
+  if (single) return [{ ...box([x, top / 2, z], ID, 0.09, top, 0.09, "frame"), nb: 1 }];
+  const out = [-1, 1].map(k => box([x + k * 0.32, top / 2, z], ID, 0.06, top, 0.06, "frame"));
+  out.push(cylAlong([x, top, z], [1, 0, 0], 0.7, 0.025, "frame"));
+  if (pulley) {
+    out.push(cylAlong([x, pulley[1], z], [1, 0, 0], 0.64, 0.015, "frame"));
+    if (Math.abs(pulley[2] - z) > 0.06) out.push(cylBetween([pulley[0], pulley[1], z], pulley, 0.018, "frame"));
+  }
+  // pile de plaques entre les montants, sur ses tiges de guidage : les plaques prises (le haut de la pile, sous la
+  // plaque de tête) montent pendant l'effort, le câble part vers le haut du poste
+  const n = 12, h = 0.032, lift = Math.min(0.3, Math.max(0, rise)), yTop = 0.08 + n * (h + 0.003) + lift;
+  out.push(box([x, 0.03, z], ID, 0.5, 0.06, 0.22, "frame"));
+  for (const k of [-1, 1]) out.push(cylBetween([x + k * 0.1, 0.06, z], [x + k * 0.1, Math.min(top - 0.12, 1.45), z], 0.008, "chrome"));
+  for (let i = 0; i < n; i++) out.push(box([x, 0.08 + i * (h + 0.003) + h / 2 + (i >= 7 ? lift : 0), z], ID, 0.3, h, 0.12, "stack"));
+  out.push(box([x, yTop + 0.012, z], ID, 0.32, 0.024, 0.13, "frame"), cylBetween([x, yTop + 0.024, z], [x, top - 0.03, z], 0.004));
+  return out.map(t => ({ ...t, nb: 1 }));
+}
+// Haltère hexagonal : poignée chromée moletée au milieu, bagues, têtes à six pans en caoutchouc, embouts chromés
 function dumbbell(c, axis) {
   axis = unit(axis);
-  return [cylAlong(c, axis, 0.15, 0.016), ...[-1, 1].map(s => cylAlong(add(c, scl(axis, s * 0.105)), axis, 0.07, 0.055, "plate"))];
+  const at = (x, l, rad, col, k = "cyl") => ({ ...cylAlong(add(c, scl(axis, x)), axis, l, rad, col), k });
+  const out = [at(0, 0.14, 0.0165, "chrome"), at(0, 0.09, 0.0168, "knurl")];
+  for (const s of [-1, 1]) out.push(at(s * 0.072, 0.01, 0.024, "chrome"), at(s * 0.111, 0.068, 0.062, "plate", "hex"), at(s * 0.146, 0.004, 0.024, "chrome"));
+  return out;
+}
+// Kettlebell en fonte : boule sur un fond plat, anse (la poignée dans le poing, deux montants jusqu'à la boule) ;
+// h : milieu de la poignée, ax : son axe, down : de la poignée vers la boule
+function kettlebell(h, ax, down) {
+  ax = unit(ax); down = unit(down);
+  const R = 0.1, c = add(h, scl(down, 0.07 + R)), up = scl(down, -1);
+  const out = [{ ...cylAlong(c, up, R, R, "iron"), k: "bell" }, cylAlong(h, ax, 0.124, 0.017, "iron")];
+  for (const s of [-1, 1]) {
+    const o = (base, a, d) => add(add(base, scl(ax, s * a)), scl(down, d));
+    out.push(...polyline([o(h, 0.058, 0), o(h, 0.08, 0.02), o(h, 0.087, 0.05), o(c, 0.058, -0.72 * R)], 0.016, "iron"));
+  }
+  return out;
+}
+// Pile de plaques d'une machine guidée, de profil sur le côté loin de la caméra (x, z : son pied ; top : haut du
+// bâti) : montants, traverse, tiges de guidage, plaques (celles du haut montent pendant l'effort), câble ; hors cadrage
+function stackAt(x, z, top, rise = 0) {
+  const n = 10, h = 0.03, lift = Math.min(0.25, Math.max(0, rise)), yTop = 0.08 + n * (h + 0.003) + lift;
+  const out = [box([x, 0.03, z], ID, 0.24, 0.06, 0.4, "frame"), box([x, top, z], ID, 0.08, 0.05, 0.46, "frame")];
+  for (const k of [-1, 1]) out.push(box([x, top / 2, z + k * 0.2], ID, 0.06, top, 0.05, "frame"), cylBetween([x, 0.06, z + k * 0.1], [x, top - 0.03, z + k * 0.1], 0.008, "chrome"));
+  for (let i = 0; i < n; i++) out.push(box([x, 0.08 + i * (h + 0.003) + h / 2 + (i >= 6 ? lift : 0), z], ID, 0.12, h, 0.3, "stack"));
+  out.push(box([x, yTop + 0.012, z], ID, 0.13, 0.024, 0.32, "frame"), cylBetween([x, yTop + 0.024, z], [x, top - 0.03, z], 0.004));
+  return out.map(t => ({ ...t, nb: 1 }));
+}
+// Poulie : roue à gorge entre deux flasques, axe chromé (axis : axe de la roue)
+function pulleyAt(p, axis) {
+  axis = unit(axis);
+  return [{ ...cylAlong(p, axis, 0.026, 0.038, "plate"), k: "pulley" }, cylAlong(p, axis, 0.05, 0.007, "chrome"),
+    ...[-1, 1].map(s => cylAlong(add(p, scl(axis, s * 0.017)), axis, 0.005, 0.046, "frame"))];
 }
 // Points du corps posé où se tient le matériel (mêmes noms que body.js : W, W2, back, rack, hips, chest…)
 function anchors(R0, pose, J) {
@@ -550,81 +629,228 @@ export function gearOf(move, R0, pose, J) {
   // dans l'axe du buste couché (écarté vu de dessus)
   const Rt = pose.R[R0.I.pelvis], dbAxis = side ? lateral : J.kind === "top" ? mv(Rt, [0, 1, 0]) : mv(Rt, [0, 0, 1]);
   const fixed = ref => (J.map ? J.map(Array.isArray(ref) ? ref : at2d(J.j, ref)) : null); // point du dessin, posé en 3D
-  for (const g of move.gear || []) {
-    const farX = g.back ? 0.28 : 0; // matériel dessiné derrière le corps : de l'autre côté
+  const gax = s => (R0.hands ? pose.gax[s] : lateral); // axe de ce que serre la main
+  const hand = s => A[s === "r" ? "W" : "W2"];
+  const gear = move.gear || [], att = move.att, midFrame = MID_FRAME.has(move.id);
+  const machineArms = side && gear.some(o => o.k === "line" && refName(o.to) === "W" && o.cls?.includes("frame"));
+  // poteau qui retient un élastique (développé, extension du genou) : dans l'axe de l'élastique
+  const bandPost = g => gear.find(b => b.k === "band" && Array.isArray(b.from) && Math.abs(b.from[0] - g.x) < 4);
+  for (const g of gear) {
+    // matériel dessiné derrière le corps : de l'autre côté ; bâti du vélo, du rameur, de l'elliptique : dans l'axe
+    const sideX = midFrame ? 0 : g.back ? 0.28 : 0.3;
     if (g.k === "plate") { // barre chargée (le disque du dessin est le bout de la barre)
+      if (att === "landmine") continue; // les disques sont au bout de la barre du landmine (plus bas)
       const c = at(g.at || "W");
-      if (c) out.push(...barbell([0, c[1], c[2]], lateral, 1.0, Math.max(0.12, (g.r || 8.5) * SCALE)));
+      if (c) out.push(...barbell([0, c[1], c[2]], lateral, Math.max(0.12, (g.r || 8.5) * SCALE)));
     } else if (g.k === "db" && g.r) { // haltère tenu à deux mains par le disque du haut, dans le prolongement des avant-bras
       const fa = unit(add(sub(pose.P[R0.I.hand_r], pose.P[R0.I.farm_r]), sub(pose.P[R0.I.hand_l], pose.P[R0.I.farm_l])));
-      out.push(...dumbbell(sub(A.hands, scl(fa, 0.105)), fa));
+      out.push(...dumbbell(sub(A.hands, scl(fa, 0.111)), fa));
     } else if (g.k === "db") { // haltère dans une main (ou les deux) : la poignée dans le poing, le long des jointures
       for (const s of dbHands(move, g, handsTogether(J))) out.push(...dumbbell(A[s === "r" ? "W" : "W2"], R0.hands ? pose.gax[s] : dbAxis));
     } else if (g.k === "kb") { // poignée dans le poing (ou les deux), la boule pend sous la main (ou repose sur l'avant-bras)
       const s = refName(g.at) === "W2" ? "l" : "r", h = g.rel == null ? A.hands : A[s === "r" ? "W" : "W2"], ax = R0.hands ? pose.gax[s] : lateral;
       const fwd = unit(sub(pose.P[R0.I["hand_" + s]], pose.P[R0.I["farm_" + s]]));
       const down = g.rel === 180 ? scl(fwd, -1) : g.ang != null ? [0, -1, 0] : fwd;
-      const c = add(h, scl(down, 0.1));
-      out.push({ k: "cyl", c, m: mm(arc([1, 0, 0], ax), [0.16, 0, 0, 0, 0.09, 0, 0, 0, 0.09]), col: "plate" }, cylAlong(h, ax, 0.12, 0.012));
-    } else if (side && (g.k === "pad" || g.k === "seat")) { // banc, dossier, coussin
+      out.push(...kettlebell(h, ax, down));
+    } else if (side && (g.k === "pad" || g.k === "seat")) { // banc, dossier, coussin : sur sa planche, son tube et ses pieds
       const p0 = g.at ? at2d(J.j, g.at) : [g.x, g.y], d = dirA(g.ang ?? 90), th = (g.th || 4) * SCALE, l = (g.len || 20) * SCALE;
       const a0 = J.map(p0), e = J.map([p0[0] + d[0] * (g.len || 20), p0[1] + d[1] * (g.len || 20)]), axis = unit(sub(e, a0));
-      const n = unit(cross(lateral, axis)), c = add(mid(a0, e), scl(n, th / 2 * (dot(n, [0, 1, 0]) > 0 ? -1 : 1)));
-      out.push(box(c, frame([0, 0, 1], [1, 0, 0], axis, lateral), 0.32, th, l));
-      for (const [f] of g.legs || []) { const p = add(a0, scl(axis, l * f)); out.push(cylBetween([0, p[1] - th, p[2]], [0, 0, p[2]], 0.022)); }
+      const n = unit(cross(lateral, axis)), dn = scl(n, dot(n, [0, 1, 0]) > 0 ? -1 : 1); // vers le dessous du coussin
+      const c = add(mid(a0, e), scl(dn, th / 2)), Rm = frame([0, 0, 1], [1, 0, 0], axis, lateral);
+      out.push(box(c, Rm, 0.3, th, l), box(add(c, scl(dn, th / 2 + 0.008)), Rm, 0.27, 0.016, l * 0.97, "frame"));
+      if (g.legs?.length) out.push(box(add(c, scl(dn, th / 2 + 0.04)), Rm, 0.07, 0.05, l * 0.8, "frame"));
+      for (const [f] of g.legs || []) { // un montant jusqu'au sol, une barre d'appui en travers, embouts en caoutchouc
+        const p = add(add(a0, scl(axis, l * f)), scl(dn, th + 0.06)), y = Math.max(0.05, p[1]);
+        out.push(box([0, y / 2, p[2]], ID, 0.05, y, 0.05, "frame"), { ...box([0, 0.025, p[2]], ID, 0.42, 0.05, 0.06, "frame"), nb: 1 });
+        for (const k of [-1, 1]) out.push({ ...box([k * 0.215, 0.026, p[2]], ID, 0.03, 0.052, 0.065, "plate"), nb: 1 });
+      }
     } else if (side && g.k === "post" && R0.hands && J.hands?.r?.dip === g) { // barres parallèles : une sous chaque main
       const a0 = J.map([g.x, g.y]), b0 = J.map([g.x2, g.y2]);
       for (const s of ["r", "l"]) { const h = A[s === "r" ? "W" : "W2"]; out.push(cylBetween([h[0], h[1], a0[2]], [h[0], h[1], b0[2]], 0.02)); }
     } else if (side && (g.k === "post" || g.k === "rail")) {
-      const a0 = J.map([g.x, g.y]), b0 = J.map([g.x2 ?? g.x, g.y2 ?? FLOOR]);
-      for (const x of g.k === "rail" ? [-0.55, 0.55] : [farX || 0.3]) out.push(cylBetween([x, a0[1], a0[2]], [x, b0[1], b0[2]], 0.025));
+      const a0 = J.map([g.x, g.y]), b0 = J.map([g.x2 ?? g.x, g.y2 ?? FLOOR]), upright = g.x2 == null, bp = upright ? bandPost(g) : null;
+      const xs = g.k === "rail" ? [-0.55, 0.55]
+        : bp ? [refName(bp.to) === "K" ? A.K[0] : 0] // l'élastique part du poteau
+        : RAILS.has(move.id) && !upright && g.y2 !== g.y ? [-0.32, 0.32] // rails de la presse, du hack squat : de chaque côté
+        : upright && gear.some(o => o.k === "bar" && o.post === false) ? [-0.6, 0.6] // montants aux bouts de la barre
+        : upright && machineArms ? [-0.42, 0.42] // bâti de la machine, de part et d'autre des bras
+        : [sideX];
+      if (g.k === "rail") { // Smith : tiges de guidage chromées dans un cadre (montants, traverse, pieds), hors cadrage
+        const top = Math.max(a0[1], b0[1]), z = (a0[2] + b0[2]) / 2;
+        for (const x of xs) out.push(cylBetween([x, b0[1], z], [x, top, z], 0.016, "chrome"));
+        for (const x of [-0.63, 0.63]) out.push({ ...box([x, top / 2, z], ID, 0.06, top, 0.06, "frame"), nb: 1 }, { ...box([x, 0.025, z], ID, 0.07, 0.05, 0.8, "frame"), nb: 1 });
+        out.push({ ...box([0, top, z], ID, 1.32, 0.06, 0.06, "frame"), nb: 1 });
+      } else {
+        for (const x of xs) out.push(cylBetween([x, a0[1], a0[2]], [x, b0[1], b0[2]], 0.025, "frame"));
+        if (upright && machineArms && xs.length === 2) { // bâti de la machine : traverse en haut, pile de plaques sur le côté
+          const top = Math.max(a0[1], b0[1]);
+          out.push(cylBetween([xs[0], top, a0[2]], [xs[1], top, a0[2]], 0.03, "frame"), ...stackAt(0.68, a0[2], top, 0.16 * (J.p ?? 0)));
+        }
+      }
     } else if (side && g.k === "bar") { // barre de traction (ou basse, rowing inversé) : dans les poings
       const c = R0.hands ? [0, A.W[1], A.W[2]] : J.map([g.x, g.y]);
       out.push(cylAlong(c, lateral, 1.2, 0.016));
-      if (g.post !== false) for (const x of [-0.6, 0.6]) out.push(cylBetween([x, c[1], c[2]], [x, 0, c[2]], 0.03));
+      if (g.post !== false) for (const x of [-0.62, 0.62]) { // montants (la barre entre dedans) et pieds, hors cadrage
+        out.push({ ...box([x, (c[1] + 0.06) / 2, c[2]], ID, 0.06, c[1] + 0.06, 0.06, "frame"), nb: 1 }, { ...box([x, 0.025, c[2]], ID, 0.07, 0.05, 0.9, "frame"), nb: 1 });
+      }
     } else if (g.k === "roller") { // roue abdominale : poignées dans les poings, la roue au milieu
       const c = A.hands, ax = side ? lateral : unit(sub(A.W2, A.W));
-      out.push(cylAlong(c, ax, 0.34, 0.012), cylAlong(c, ax, 0.06, 0.09, "plate"));
+      out.push(cylAlong(c, ax, 0.34, 0.011, "chrome"), { ...cylAlong(c, ax, 0.06, 0.09, "plate"), k: "tire" }, cylAlong(c, ax, 0.064, 0.034, "frame"));
+      for (const s of ["r", "l"]) out.push(cylAlong(hand(s), ax, 0.09, 0.018, "pad")); // poignées en mousse
     } else if (side && g.k === "box") {
       const a0 = J.map([g.x, g.y]), b0 = J.map([g.x + g.w, FLOOR]);
-      out.push(box(mid(a0, b0), ID, 0.5, Math.abs(a0[1] - b0[1]), Math.abs(b0[2] - a0[2]), "pad"));
+      out.push(box(mid(a0, b0), ID, 0.5, Math.abs(a0[1] - b0[1]), Math.abs(b0[2] - a0[2]), "wood"));
     } else if (side && g.k === "mat") {
       const a0 = J.map([g.x, FLOOR]), b0 = J.map([g.x + g.w, FLOOR]);
       out.push(box([0, 0.004, (a0[2] + b0[2]) / 2], ID, 0.7, 0.008, Math.abs(b0[2] - a0[2]), "pad"));
     } else if (side && g.k === "roll") {
       const c = fixed(g.at);
-      if (c) out.push(cylAlong([0, c[1], c[2]], lateral, 0.36, (g.r || 3) * SCALE));
-    } else if (g.k === "cable") { // câble de poulie (ou élastique) jusqu'à la main
+      if (c) out.push(cylAlong([0, c[1], c[2]], lateral, 0.3, (g.r || 3) * SCALE, "pad"), cylAlong([0, c[1], c[2]], lateral, 0.42, 0.012, "chrome")); // boudin en mousse sur son axe
+    } else if (side && g.k === "wall") { // mur (chaise contre le mur, étirements, mollets) : sur toute la largeur
+      // hors cadrage ; caché quand la caméra passe derrière (il masquerait le corps) : cut = côté d'où on le voit
+      const a0 = J.map([g.x, g.y ?? 8]), b0 = J.map([g.x + 3, FLOOR]), z = (a0[2] + b0[2]) / 2;
+      out.push({ ...box([0, a0[1] / 2, z], ID, 1.6, a0[1], Math.abs(b0[2] - a0[2]), "wall"), nb: 1, cut: [z, 0.8, a0[1]] });
+    } else if (side && g.k === "circle") {
+      const c = J.map([g.x, g.y]), r = (g.r || 3) * SCALE;
+      if (g.cls?.includes("roll")) out.push(cylAlong([0, c[1], c[2]], lateral, 0.9, r, "foam")); // rouleau de massage, en travers
+      else if (g.spin) { // roue du vélo : volant, axe, manivelles jusqu'aux pédales (les chevilles tournent sur ce cercle)
+        out.push({ ...cylAlong([0, c[1], c[2]], lateral, 0.05, r, "plate"), k: "plate" }, cylAlong([0, c[1], c[2]], lateral, 0.056, r * 0.3, "chrome"), cylAlong([0, c[1], c[2]], lateral, 0.34, 0.015));
+        for (const [k, x] of [["A", -0.15], ["A2", 0.15]]) { const f = A[k]; out.push(cylBetween([x, c[1], c[2]], [x, f[1], f[2]], 0.014), cylAlong(f, lateral, 0.11, 0.013)); }
+      }
+    } else if (side && g.k === "sled") { // plateau de la presse, sous les pieds
+      const p2 = at2d(J.j, g.at || "toe"), d0 = dirA(g.ang ?? 0), p = J.map(p2);
+      const d = unit(sub(J.map([p2[0] + d0[0], p2[1] + d0[1]]), p));
+      let n = unit(cross(lateral, d)); if (dot(n, sub(A.H, p)) > 0) n = scl(n, -1);
+      const Rs = frame([0, 0, 1], [1, 0, 0], d, lateral), hc = add(p, scl(n, 0.14));
+      out.push(box(add(p, scl(n, 0.03)), Rs, 0.72, 0.04, 0.36, "frame"), box(hc, Rs, 0.62, 0.06, 0.3, "frame")); // plateau, chariot
+      for (const s of [-1, 1]) { // une corne de chaque côté du chariot, chargée d'un disque
+        out.push(cylAlong(add(hc, [s * 0.47, 0, 0]), lateral, 0.32, 0.025, "chrome"), { ...cylAlong(add(hc, [s * 0.42, 0, 0]), lateral, 0.05, 0.17, "plate"), k: "plate" });
+        out.push(cylAlong(add(hc, [s * 0.42, 0, 0]), lateral, 0.056, 0.05, "chrome"));
+      }
+    } else if (side && g.k === "rope") { // corde à sauter : des mains à son point le plus loin, qui tourne autour du corps
+      const j = J.j, t = (j.q.ropeT ?? 0) * Math.PI * 2, top = j.C[1] - 9, c = [(j.C[0] + j.A[0]) / 2, (top + FLOOR) / 2], ry = (FLOOR - top) / 2 + 1;
+      const P = J.map([c[0] + Math.sin(t) * 21, Math.min(FLOOR - 0.6, c[1] - Math.cos(t) * ry)]), ctl = sub(scl(P, 2), mid(A.W, A.W2)), pts = [];
+      for (let i = 0; i <= 12; i++) { const u = i / 12, v = 1 - u; pts.push(add(add(scl(A.W, v * v), scl(ctl, 2 * u * v)), scl(A.W2, u * u))); }
+      out.push(...polyline(pts, 0.005, "band"));
+      for (const s of ["r", "l"]) out.push(cylAlong(hand(s), gax(s), 0.12, 0.014, "plate")); // poignées
+    } else if (side && g.k === "wave") { // battle ropes : une corde par main, ondulée jusqu'à l'ancrage au sol
+      const a = J.map([g.x, g.y]), T = (J.j.q.ropeT ?? 0) * Math.PI * 2;
+      for (const [s, ph] of [["r", 0], ["l", Math.PI]]) {
+        const h = hand(s), pts = [];
+        for (let i = 0; i <= 14; i++) { const u = i / 14, p = add(scl(h, 1 - u), scl([h[0] * 0.3, a[1], a[2]], u)); pts.push(add(p, [0, Math.sin(u * 9 + T + ph) * 5 * SCALE * (1 - u), 0])); }
+        out.push(...polyline(pts, 0.017, "rope").map((c, i) => (i > 6 ? { ...c, nb: 1 } : c))); // le bout lointain sort du cadre, comme le dessin
+      }
+    } else if (side && g.k === "cable") { // poulie (sur sa colonne), câble jusqu'à ce qu'on tient : barre, corde, poignée, sangle
+      const f = J.map(g.from), kind = att || (refName(g.to) === "A" ? "cuff" : "d"), hc = A.hands;
+      const two = kind !== "cuff" && !(kind === "d" && len(sub(A.W, A.W2)) > 0.2), lat = move.id === "pallof"; // Pallof : câble de côté
+      let end = kind === "cuff" ? A.A : two ? hc : A.W;
+      const pulley = lat ? [0.95, end[1], end[2]] : [two ? 0 : end[0], f[1], f[2]], toP = unit(sub(pulley, end));
+      if (kind === "lat" || kind === "bar") { // barre dans les poings (longue, aux bouts recourbés, au tirage vertical)
+        const ax = unit(sub(A.W2, A.W), lateral), half = Math.max(kind === "lat" ? 0.6 : 0.3, len(sub(A.W2, A.W)) / 2 + 0.08);
+        out.push(cylAlong(hc, ax, half * 2, 0.014));
+        if (kind === "lat") for (const k of [-1, 1]) out.push(cylBetween(add(hc, scl(ax, k * half)), add(add(hc, scl(ax, k * (half + 0.05))), scl(toP, -0.07)), 0.014));
+      } else if (kind === "rope" || kind === "v") { // corde (un bout par main, nœud au bout) ou poignée en V
+        end = add(hc, scl(toP, kind === "rope" ? 0.15 : 0.1));
+        for (const s of ["r", "l"]) {
+          const h = hand(s), d = unit(sub(h, end));
+          if (kind === "rope") out.push(cylBetween(end, h, 0.011, "rope"), cylAlong(add(h, scl(d, 0.05)), d, 0.035, 0.02, "plate"));
+          else out.push(cylBetween(end, h, 0.012), cylAlong(h, gax(s), 0.11, 0.015));
+        }
+      } else if (kind === "d") { // poignée simple dans le poing
+        const ax = gax("r"), ap = add(end, scl(toP, 0.07));
+        out.push(cylAlong(end, ax, 0.12, 0.015));
+        for (const k of [-1, 1]) out.push(cylBetween(add(end, scl(ax, k * 0.06)), ap, 0.008));
+        end = ap;
+      } else if (kind === "cuff") out.push(cylAlong(end, unit(sub(pose.P[R0.I.foot_r], pose.P[R0.I.shin_r])), 0.05, 0.052, "pad")); // sangle de cheville
+      out.push(cylBetween(pulley, end, 0.004), ...pulleyAt(pulley, lateral));
+      if (g.post) { const t = J.map([g.post[0], g.post[1]]); out.push(...tower(pulley[0], t[2], Math.max(t[1], pulley[1] + 0.05), pulley, false, 0.22 * (J.p ?? 0))); }
+      else if (lat) out.push(...tower(1.05, pulley[2], 1.9, pulley, true));
+    } else if (g.k === "cable") { // de face : poulies sur leurs colonnes (ou élastiques accrochés) jusqu'aux mains
       const from = Array.isArray(g.from?.[0]) ? g.from : [g.from];
       from.forEach((f, i) => {
-        const hand = side ? A.W : A[(g.to || ["WL", "WR"])[i] === "WL" ? (move.back ? "W2" : "W") : (move.back ? "W" : "W2")];
-        const p0 = side ? J.map(f) : J.fixed ? J.fixed(f) : null;
-        if (!p0 || !hand) return;
-        const pulley = side ? [hand[0], p0[1], p0[2]] : [p0[0], p0[1], hand[2] * 0.2];
-        out.push(cylBetween(pulley, hand, 0.004), cylAlong(pulley, lateral, 0.03, 0.035, "plate"));
+        const s = (g.to || ["WL", "WR"])[i] === "WL" ? (move.back ? "l" : "r") : (move.back ? "r" : "l"), h = hand(s);
+        const p0 = J.fixed ? J.fixed(f) : null;
+        if (!p0 || !h) return;
+        const pulley = [p0[0], p0[1], -0.08];
+        if (g.band) { out.push(...strand(pulley, h, 0.008, "band", 0.01), cylAlong(pulley, [0, 1, 0], 0.08, 0.025, "frame")); return; }
+        out.push(cylBetween(pulley, h, 0.004), ...pulleyAt(pulley, [0, 0, 1]), cylAlong(h, gax(s), 0.12, 0.015));
+        const post = g.post?.[i];
+        if (post) { const t = J.fixed([post[0], post[1]]); out.push(...tower(t[0], pulley[2], t[1], pulley, true)); }
       });
-    } else if (side && g.k === "line" && g.cls?.includes("frame")) { // bras de machine, jusqu'aux poignées
-      const a0 = fixed(g.from), b0 = refName(g.to) === "W" && R0.hands ? A.W : fixed(g.to);
-      if (a0 && b0) out.push(cylBetween([farX || 0.3, a0[1], a0[2]], [farX || 0.3, b0[1], b0[2]], 0.02));
+    } else if (side && g.k === "band") { // élastique : du poteau (ou sous les pieds) jusqu'aux mains, ou derrière le genou
+      const a0 = at(g.from);
+      if (!a0) continue;
+      if (refName(g.to) === "K") { const k = A.K; out.push(...strand([k[0], a0[1], a0[2]], k, 0.012, "band", 0.01), cylAlong(k, lateral, 0.16, 0.03, "band")); continue; }
+      const post = Array.isArray(g.from);
+      for (const s of ["r", "l"]) {
+        const h = hand(s), foot = A[s === "r" ? "A" : "A2"];
+        out.push(...strand(post ? [0, a0[1], a0[2]] : [foot[0], a0[1], a0[2]], h, 0.007, "band", 0.015), cylAlong(h, gax(s), 0.11, 0.014, "plate"));
+      }
+    } else if (g.k === "band") { // de face : entre les mains, ou en boucle autour des chevilles, des genoux
+      const [a, b] = g.legs ? [A.K, A.K2] : g.ankles ? [A.A, A.A2] : [A.W, A.W2];
+      if (g.legs || g.ankles) for (const dz of [-0.045, 0.045]) out.push(...strand(add(a, [0, 0, dz]), add(b, [0, 0, dz]), 0.008, "band", 0.004));
+      else out.push(...strand(a, b, 0.008, "band", 0.012));
+    } else if (g.k === "kpad") { // coussins contre les genoux (adducteurs : dedans ; abducteurs : dehors) et le siège
+      for (const k of ["K", "K2"]) {
+        const K = A[k], s = Math.sign(K[0]) || (k === "K" ? -1 : 1);
+        out.push(box([K[0] + (g.out ? 1 : -1) * s * 0.085, K[1] + 0.03, K[2] - 0.06], ID, 0.05, 0.2, 0.16, "pad"));
+      }
+      const P0 = pose.P[R0.I.pelvis];
+      out.push(box([P0[0], P0[1] - 0.15, P0[2] + 0.12], ID, 0.46, 0.08, 0.5, "pad"));
+    } else if (side && g.k === "line" && att === "landmine") { // rowing T-bar : barre posée au sol par un bout, disques et poignée en V
+      const piv = J.map(g.from), hc = A.hands, base = [0, piv[1], piv[2]], d = unit(sub(hc, base));
+      const plate = gear.find(o => o.k === "plate"), r = Math.max(0.12, (plate?.r || 8) * SCALE);
+      const on = (x, l, rad, col, k = "cyl") => ({ ...cylAlong(add(hc, scl(d, x)), d, l, rad, col), k });
+      out.push(cylBetween(base, add(hc, scl(d, 0.12)), 0.016), on(0.27, 0.3, 0.025, "chrome")); // barre, manchon
+      out.push(on(0.17, 0.05, r, "plate", "plate"), on(0.17, 0.056, r * 0.3, "chrome"), on(0.222, 0.04, r * 0.78, "plate", "plate"), on(0.222, 0.046, r * 0.28, "chrome"), on(0.258, 0.022, 0.04, "chrome"));
+      out.push(box([0, 0.03, piv[2]], ID, 0.22, 0.06, 0.22, "frame")); // socle
+      for (const s of ["r", "l"]) out.push(cylBetween(hand(s), add(hc, scl(d, 0.02)), 0.01), cylAlong(hand(s), gax(s), 0.11, 0.015));
+    } else if (side && g.k === "line" && g.cls?.includes("frame")) {
+      const a0 = fixed(g.from), toW = refName(g.to) === "W" && R0.hands;
+      if (a0 && toW) for (const s of ["r", "l"]) { // bras de machine : un par main, la poignée dans le poing
+        const h = hand(s), x = h[0] + (Math.sign(h[0]) || (s === "r" ? -1 : 1)) * 0.07;
+        out.push(cylBetween([x, a0[1], a0[2]], [x, h[1], h[2]], g.cls.includes("thick") ? 0.022 : 0.016, "frame"), cylBetween([x, h[1], h[2]], h, 0.015), cylAlong(h, gax(s), 0.12, 0.016));
+      } else {
+        const b0 = fixed(g.to);
+        if (!a0 || !b0) continue;
+        if (["heel", "toe"].includes(refName(g.from))) out.push(box(mid([0, ...a0.slice(1)], [0, ...b0.slice(1)]), frame([0, 0, 1], [1, 0, 0], sub(b0, a0), lateral), 0.4, 0.03, len(sub(b0, a0)) + 0.06, "frame")); // cale-pieds
+        else out.push(cylBetween([sideX, a0[1], a0[2]], [sideX, b0[1], b0[2]], 0.02));
+      }
     } else if (!side && g.k === "bar") { // de face : barre tenue à deux mains, dans les poings
       const c = A.hands, axis = sub(A.W2, A.W);
-      out.push(...barbell(c, len(axis) > 0.05 ? axis : lateral, 1.0, Math.max(0.12, (g.r || 7.5) * SCALE)));
+      out.push(...barbell(c, len(axis) > 0.05 ? axis : lateral, Math.max(0.12, (g.r || 7.5) * SCALE)));
     } else if (!side && (g.k === "seat" || g.k === "rect")) {
       if (J.kind === "top") { // vue de dessus : banc sous le buste, ou tapis au sol
         const P0 = pose.P[R0.I.pelvis], C0 = mid(pose.P[R0.I.uarm_r], pose.P[R0.I.uarm_l]);
         if (g.cls?.includes("mat")) out.push(box([P0[0], 0.004, (P0[2] + C0[2]) / 2], ID, 0.8, 0.008, 1.9, "pad"));
-        else out.push(box([P0[0], P0[1] - 0.16, (P0[2] + C0[2]) / 2 - 0.1], ID, 0.32, 0.08, 1.2, "pad"));
+        else { // banc plat : coussin sous le buste, cadre, deux pieds au sol
+          const z0 = (P0[2] + C0[2]) / 2 - 0.1, top = P0[1] - 0.12;
+          out.push(box([P0[0], top - 0.04, z0], ID, 0.3, 0.08, 1.2, "pad"), box([P0[0], top - 0.088, z0], ID, 0.27, 0.016, 1.16, "frame"));
+          for (const k of [-1, 1]) {
+            const z = z0 + k * 0.48, h = top - 0.096;
+            out.push(box([P0[0], h / 2, z], ID, 0.05, h, 0.05, "frame"), { ...box([P0[0], 0.02, z], ID, 0.42, 0.04, 0.06, "frame"), nb: 1 });
+          }
+        }
       } else {
         const a0 = J.fixed([g.x, g.y]), b0 = J.fixed([g.x + g.w, g.y + (g.h || 4)]), cx = (a0[0] + b0[0]) / 2, w = Math.abs(b0[0] - a0[0]);
         const cls = g.cls || "", behind = (move.back ? 1 : -1) * 0.2; // derrière le corps, vu de la caméra
         if (cls.includes("mat")) out.push(box([cx, 0.004, 0], ID, w, 0.008, 0.8, "pad")); // tapis au sol
         else if (cls.includes("seat") || g.k === "seat") out.push(box([cx, (a0[1] + b0[1]) / 2, 0], ID, w, Math.abs(a0[1] - b0[1]), 0.42, "pad"));
+        else if (cls.includes("box")) out.push({ ...box([cx, (a0[1] + b0[1]) / 2, behind], ID, w, Math.abs(a0[1] - b0[1]), 0.08, "wall"), nb: 1, cut: [behind, w / 2, Math.max(a0[1], b0[1])] }); // mur
         else out.push(box([cx, (a0[1] + b0[1]) / 2, behind], ID, w, Math.abs(a0[1] - b0[1]), 0.08, "pad")); // dossier, panneau
       }
     } else if (!side && g.k === "post") {
       const a0 = J.fixed([g.x, g.y]), b0 = J.fixed([g.x2 ?? g.x, g.y2 ?? FLOOR]), z = (move.back ? 1 : -1) * 0.3;
       out.push(cylBetween([a0[0], a0[1], z], [b0[0], b0[1], z], 0.025));
     }
+  }
+  if (move.id === "pec_deck") { // pec deck : un coussin contre chaque avant-bras, au bout d'un bras qui pivote au-dessus de l'épaule
+    const top = A.S[1] + 0.42, zb = A.S[2] - 0.06;
+    for (const [e, w] of [[A.E, A.W], [A.E2, A.W2]]) {
+      const sg = Math.sign(e[0]) || 1, ax = unit(sub(w, e)), c = add(mid(e, w), [-sg * 0.05, 0, 0.02]), pv = [e[0] * 0.6, top, zb];
+      out.push(box(c, frame([0, 0, 1], [1, 0, 0], ax, lateral), 0.05, 0.08, 0.26, "pad"), cylBetween(add(c, scl(ax, 0.13)), pv, 0.02, "frame"));
+    }
+    out.push({ ...cylBetween([A.E[0] * 0.6, top, zb], [A.E2[0] * 0.6, top, zb], 0.035, "frame"), nb: 1 }, { ...box([0, top / 2, zb - 0.2], ID, 0.1, top, 0.1, "frame"), nb: 1 });
   }
   return out;
 }
@@ -641,8 +867,9 @@ export function bounds(move, R0, steps = 8) {
     grow(pose.tipOf(R0.I.foot_r), 0.03); grow(pose.tipOf(R0.I.foot_l), 0.03);
     // matériel : disques et coussins entiers, barres et câbles par leur milieu
     for (const g of gearOf(move, R0, pose, J)) {
+      if (g.nb) continue; // hors du cadre, comme le dessin (bout des battle ropes)
       const M = g.m, half = 0.5 * Math.hypot(M[0], M[1], M[2], M[3], M[4], M[5], M[6], M[7], M[8]);
-      grow(g.c, g.col === "metal" ? 0.03 : Math.min(half, 0.6));
+      grow(g.c, THIN.has(g.col) ? 0.03 : Math.min(half, 0.6));
     }
   }
   return { lo, hi, c: mid(lo, hi), r: len(sub(hi, lo)) / 2 };
@@ -685,13 +912,16 @@ void main() {
 }`;
 // Matériel (pièces rigides) et sol
 const gearVS = `attribute vec3 aPos; attribute vec4 aNor;
-uniform mat4 uMVP; uniform mat4 uModel; uniform vec4 uGearCol;
+uniform mat4 uMVP; uniform mat4 uModel; uniform mat3 uNorm; uniform vec4 uGearCol;
 varying vec3 vN; varying vec4 vC; varying vec3 vW;
-void main() { vec4 w = uModel * vec4(aPos, 1.0); vN = (uModel * vec4(aNor.xyz, 0.0)).xyz; vC = uGearCol; vW = w.xyz; gl_Position = uMVP * w; }`;
+void main() { vec4 w = uModel * vec4(aPos, 1.0); vN = uNorm * aNor.xyz; vC = uGearCol; vW = w.xyz; gl_Position = uMVP * w; }`;
+// uMat (matériel ; 0 pour le corps) : brillance en plus ou en moins, et part de métal, qui reflète un studio (plafond
+// clair, sol sombre, la lampe) teinté par sa couleur
 const FS = `precision mediump float;
 varying vec3 vN; varying vec4 vC; varying vec3 vW;
 uniform vec3 uEye; uniform vec3 uKey; uniform vec3 uFill; uniform vec3 uBack;
 uniform float uFloorOn; uniform vec4 uFloor; uniform vec3 uFloorCol;
+uniform vec2 uMat;
 void main() {
   if (uFloorOn > 0.5) { // sol : un disque qui s'estompe vers le bord (couleur prémultipliée)
     float a = (1.0 - smoothstep(uFloor.z, uFloor.w, length(vW.xz - uFloor.xy))) * 0.9;
@@ -701,25 +931,85 @@ void main() {
   vec3 v = normalize(uEye - vW);
   float k = dot(n, uKey), wrap = max((k + 0.4) / 1.4, 0.0), f = max(dot(n, uFill), 0.0);
   float rim = pow(1.0 - max(dot(n, v), 0.0), 2.6) * (0.35 + 0.65 * max(dot(n, uBack), 0.0));
-  float s = pow(max(dot(n, normalize(uKey + v)), 0.0), 42.0);
-  vec3 c = vC.rgb * (0.12 + 0.62 * mix(max(k, 0.0), wrap, 0.45) + 0.24 * f) + vec3(0.92, 0.95, 1.0) * (0.2 * s + 0.3 * rim);
+  float s = pow(max(dot(n, normalize(uKey + v)), 0.0), 42.0 + 60.0 * uMat.y);
+  vec3 c = vC.rgb * (0.12 + 0.62 * mix(max(k, 0.0), wrap, 0.45) + 0.24 * f);
+  vec3 r = reflect(-v, n);
+  vec3 env = mix(vec3(0.03, 0.035, 0.045), vec3(0.62, 0.66, 0.74), smoothstep(-0.15, 0.55, r.y)) + vec3(0.6) * pow(max(dot(r, uKey), 0.0), 24.0);
+  c = mix(c, env * (0.25 + 1.1 * vC.rgb), uMat.y) + vec3(0.92, 0.95, 1.0) * ((0.2 + uMat.x) * s + 0.3 * rim);
   c += vC.rgb * vC.a; // muscle qui s'allume pendant l'effort
   gl_FragColor = vec4(pow(c, vec3(0.4545)), 1.0);
 }`;
-const GEAR_COL = { metal: [0.42, 0.44, 0.48, 0], plate: [0.05, 0.05, 0.06, 0], pad: [0.07, 0.075, 0.09, 0] };
+export const GEAR_COL = { metal: [0.5, 0.52, 0.55, 0], chrome: [0.62, 0.64, 0.68, 0], knurl: [0.3, 0.31, 0.33, 0], plate: [0.03, 0.03, 0.035, 0],
+  iron: [0.045, 0.045, 0.05, 0], stack: [0.09, 0.095, 0.1, 0], pad: [0.07, 0.075, 0.09, 0], frame: [0.16, 0.17, 0.19, 0],
+  band: [0.95, 0.2, 0.02, 0.45], rope: [0.2, 0.15, 0.08, 0], wall: [0.12, 0.125, 0.14, 0], foam: [0.05, 0.13, 0.32, 0], wood: [0.36, 0.22, 0.11, 0] };
+// matière : [brillance en plus (ou en moins) de celle du corps, métal (0 : peint, caoutchouc ; 1 : chromé)]
+export const GEAR_MAT = { metal: [0.25, 0.65], chrome: [0.55, 1], knurl: [0.05, 0.45], plate: [-0.14, 0], iron: [0, 0.15], stack: [0.05, 0.25],
+  pad: [-0.06, 0], frame: [0.06, 0.2], band: [-0.1, 0], rope: [-0.17, 0], wall: [-0.17, 0], foam: [-0.12, 0], wood: [-0.15, 0] };
+// pièces fines (barre, manchons, tiges) : comptent par leur milieu dans le cadrage
+const THIN = new Set(["metal", "chrome", "knurl"]);
 
 // Maillages du matériel : cylindre (axe x, rayon 1, longueur 1) et boîte (côté 1), centrés
 function cylinderMesh(seg = 20) {
   const pos = [], nor = [], idx = [];
   for (let i = 0; i <= seg; i++) { const a = (i / seg) * Math.PI * 2, y = Math.cos(a), z = Math.sin(a); pos.push(-0.5, y, z, 0.5, y, z); nor.push(0, y, z, 0, 0, y, z, 0); }
-  for (let i = 0; i < seg; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+  // faces tournées vers l'extérieur (sens direct vu du dehors) : sinon l'éclairage s'inverse
+  for (let i = 0; i < seg; i++) { const a = i * 2; idx.push(a, a + 3, a + 1, a, a + 2, a + 3); }
   for (const x of [-0.5, 0.5]) { // couvercles
     const c = pos.length / 3; pos.push(x, 0, 0); nor.push(Math.sign(x), 0, 0, 0);
     for (let i = 0; i <= seg; i++) { const a = (i / seg) * Math.PI * 2; pos.push(x, Math.cos(a), Math.sin(a)); nor.push(Math.sign(x), 0, 0, 0); }
-    for (let i = 0; i < seg; i++) idx.push(c, c + 1 + i, c + 2 + i);
+    for (let i = 0; i < seg; i++) idx.push(...(x > 0 ? [c, c + 1 + i, c + 2 + i] : [c, c + 2 + i, c + 1 + i]));
   }
   return { pos: new Float32Array(pos), nor: new Float32Array(nor), idx: new Uint16Array(idx) };
 }
+// Pièce de révolution autour de l'axe x : profil [[x, rayon, lisse?], ...] d'un bout (rayon 0) à l'autre (rayon 0).
+// Arête vive à chaque point du profil, sauf aux points « lisses » (normale moyenne des deux segments voisins).
+export function latheMesh(profile, seg = 24) {
+  const pos = [], nor = [], idx = [];
+  const sn = profile.slice(1).map(([x1, r1], i) => { const [x0, r0] = profile[i], L = Math.hypot(x1 - x0, r1 - r0) || 1; return [(r0 - r1) / L, (x1 - x0) / L]; });
+  const vn = (i, k) => {
+    if (!profile[i][2] || i === 0 || i === profile.length - 1) return sn[k];
+    const a = sn[i - 1], b = sn[i], l = Math.hypot(a[0] + b[0], a[1] + b[1]) || 1;
+    return [(a[0] + b[0]) / l, (a[1] + b[1]) / l];
+  };
+  for (let k = 0; k < sn.length; k++) {
+    const [x0, r0] = profile[k], [x1, r1] = profile[k + 1], n0 = vn(k, k), n1 = vn(k + 1, k), b = pos.length / 3;
+    for (let i = 0; i <= seg; i++) {
+      const a = (i / seg) * Math.PI * 2, cy = Math.cos(a), sz = Math.sin(a);
+      pos.push(x0, r0 * cy, r0 * sz, x1, r1 * cy, r1 * sz);
+      nor.push(n0[0], n0[1] * cy, n0[1] * sz, 0, n1[0], n1[1] * cy, n1[1] * sz, 0);
+    }
+    for (let i = 0; i < seg; i++) { const a = b + i * 2; idx.push(a, a + 3, a + 1, a, a + 2, a + 3); }
+  }
+  return { pos: new Float32Array(pos), nor: new Float32Array(nor), idx: new Uint16Array(idx) };
+}
+// Prisme à n pans le long de l'axe x (rayon 1 aux arêtes, longueur 1), faces planes : tête d'haltère hexagonale
+export function prismMesh(n = 6) {
+  const pos = [], nor = [], idx = [], P = k => { const a = (k / n) * Math.PI * 2; return [Math.cos(a), Math.sin(a)]; };
+  for (let k = 0; k < n; k++) {
+    const [y0, z0] = P(k), [y1, z1] = P(k + 1), am = ((k + 0.5) / n) * Math.PI * 2, b = pos.length / 3;
+    pos.push(-0.5, y0, z0, 0.5, y0, z0, -0.5, y1, z1, 0.5, y1, z1);
+    for (let i = 0; i < 4; i++) nor.push(0, Math.cos(am), Math.sin(am), 0);
+    idx.push(b, b + 3, b + 1, b, b + 2, b + 3);
+  }
+  for (const x of [-0.5, 0.5]) {
+    const b = pos.length / 3; pos.push(x, 0, 0); nor.push(Math.sign(x), 0, 0, 0);
+    for (let k = 0; k < n; k++) { const [y, z] = P(k); pos.push(x, y, z); nor.push(Math.sign(x), 0, 0, 0); }
+    for (let k = 0; k < n; k++) { const i0 = b + 1 + k, i1 = b + 1 + ((k + 1) % n); idx.push(...(x > 0 ? [b, i0, i1] : [b, i1, i0])); }
+  }
+  return { pos: new Float32Array(pos), nor: new Float32Array(nor), idx: new Uint16Array(idx) };
+}
+const sphereArc = (from, to, k) => Array.from({ length: k + 1 }, (_, i) => { const t = (from + (to - from) * i / k) * Math.PI / 180; return [Math.sin(t), Math.cos(t), true]; });
+// Les maillages du matériel, par nom de pièce (k)
+export const gearMeshes = () => ({ cyl: cylinderMesh(), box: boxMesh(), plate: latheMesh(PLATE_PROF), hex: prismMesh(6),
+  bell: latheMesh(BELL_PROF, 28), pulley: latheMesh(PULLEY_PROF, 20), tire: latheMesh(TIRE_PROF) });
+// disque de barre (x : épaisseur, rayon 1) : moyeu à plat (couvert par la pièce en métal), faces creusées, rebord épais arrondi
+const PLATE_PROF = [[-0.5, 0], [-0.5, 0.3], [-0.38, 0.33], [-0.38, 0.8], [-0.5, 0.86], [-0.5, 0.95], [-0.44, 1], [0.44, 1], [0.5, 0.95], [0.5, 0.86], [0.38, 0.8], [0.38, 0.33], [0.5, 0.3], [0.5, 0]];
+// boule de kettlebell (sphère de rayon 1, x vers l'anse) : fond plat, ouverte en haut sous l'anse
+const BELL_PROF = [[-0.9, 0], [-0.9, 0.42], ...sphereArc(-64, 62, 12).map((p, i, a) => (i === 0 || i === a.length - 1 ? [p[0], p[1]] : p)), [0.883, 0]];
+// roue de poulie (x : épaisseur, rayon 1) : gorge en V pour le câble
+const PULLEY_PROF = [[-0.5, 0], [-0.5, 1], [-0.16, 1], [0, 0.74], [0.16, 1], [0.5, 1], [0.5, 0]];
+// roue abdominale (x : largeur, rayon 1) : pneu aux bords arrondis
+const TIRE_PROF = [[-0.5, 0], [-0.5, 0.78], ...sphereArc(-90, 90, 8).map(([sx, cr]) => [sx * 0.42, 0.78 + cr * 0.22, true]).slice(1, -1), [0.5, 0.78], [0.5, 0]];
 function boxMesh() {
   const pos = [], nor = [], idx = [];
   const F = [[[1, 0, 0], [0, 1, 0], [0, 0, 1]], [[-1, 0, 0], [0, 1, 0], [0, 0, -1]], [[0, 1, 0], [0, 0, 1], [1, 0, 0]], [[0, -1, 0], [0, 0, 1], [-1, 0, 0]], [[0, 0, 1], [1, 0, 0], [0, 1, 0]], [[0, 0, -1], [1, 0, 0], [0, -1, 0]]];
@@ -737,6 +1027,16 @@ const UNDER = new Set(["curl", "barbell_curl", "ez_curl", "incline_curl", "conce
 const NEUTRAL = new Set(["hammer", "farmer", "db_lunge", "walking_lunge", "db_rdl", "db_row", "kickback", "shrug", "rope_pushdown", "face_pull",
   "bulgarian", "step_up", "dips", "db_fly", "lateral", "front_raise", "close_pulldown", "cable_row", "machine_row", "chest_row", "tbar_row"]);
 export const gripOf = id => (UNDER.has(id) ? "under" : NEUTRAL.has(id) ? "neutral" : "over");
+// Au bout du câble (le dessin ne montre que la main) : barre longue du tirage vertical, barre droite, corde, poignée en V,
+// poignée simple, sangle de cheville ; landmine : barre posée au sol par un bout (rowing T-bar)
+const ATTACH = { lat_pull: "lat", close_pulldown: "v", pushdown: "bar", rope_pushdown: "rope", cable_overhead: "rope", straight_pulldown: "bar",
+  cable_curl: "bar", cable_row: "v", face_pull: "rope", cable_crunch: "rope", pallof: "d", rower: "bar", cable_kickback: "cuff", tbar_row: "landmine" };
+// machines dont le bâti passe entre les jambes (vélo, rameur, elliptique) : dans l'axe du corps, pas sur le côté
+const MID_FRAME = new Set(["bike", "rower", "elliptical"]);
+// rails de chaque côté du plateau (presse à cuisses, hack squat)
+const RAILS = new Set(["leg_press", "press_calf", "hack_squat"]);
+// Le mouvement d'un exercice prêt pour la 3D : sa prise, ce qu'on tient au bout du câble
+export const forDemo = (move, id) => ({ ...move, id, grip: move.grip || gripOf(id), att: move.att || ATTACH[id] });
 
 // Le squelette préparé d'un corps (os, mains, doigts serrés déjà calculés) : gardé d'une démo à l'autre
 const RIGS = new WeakMap();
@@ -758,7 +1058,7 @@ export function mountDemo3D(canvas, body, move0, colors, opts = {}) {
   }
 }
 function mountOn(gl, canvas, body, move0, colors, { glow = [], floor = [0.045, 0.05, 0.065], onReady, onLost, id, camera } = {}) {
-  const move = { ...move0, grip: move0.grip || gripOf(id) };
+  const move = forDemo(move0, id);
   if (!body.skin || !body.rig) throw glError("load", "Corps 3D sans squelette");
   const R0 = rigOf(body), NC = body.parts.length, NT = R0.nb + (R0.hands ? 24 : 0);
   // place des données du corps dans la carte graphique (au moins 128 vecteurs partout ; on reste en dessous)
@@ -773,7 +1073,7 @@ function mountOn(gl, canvas, body, move0, colors, { glow = [], floor = [0.045, 0
   const buf = (target, data) => { const b = gl.createBuffer(); gl.bindBuffer(target, b); gl.bufferData(target, data, gl.STATIC_DRAW); return b; };
   // positions sur 8 octets (alignées pour Metal), normales + groupe et os sur 4
   const bodyB = { pos: buf(gl.ARRAY_BUFFER, pos4(body)), nor: buf(gl.ARRAY_BUFFER, body.nor), skin: buf(gl.ARRAY_BUFFER, body.skin), idx: buf(gl.ELEMENT_ARRAY_BUFFER, body.idx) };
-  const meshes = Object.fromEntries(Object.entries({ cyl: cylinderMesh(), box: boxMesh() }).map(([k, m]) => [k, { pos: buf(gl.ARRAY_BUFFER, m.pos), nor: buf(gl.ARRAY_BUFFER, m.nor), idx: buf(gl.ELEMENT_ARRAY_BUFFER, m.idx), n: m.idx.length }]));
+  const meshes = Object.fromEntries(Object.entries(gearMeshes()).map(([k, m]) => [k, { pos: buf(gl.ARRAY_BUFFER, m.pos), nor: buf(gl.ARRAY_BUFFER, m.nor), idx: buf(gl.ELEMENT_ARRAY_BUFFER, m.idx), n: m.idx.length }]));
   const lo = body.lo, span = body.hi.map((h, i) => h - lo[i]);
   gl.useProgram(bodyP.p);
   gl.uniform3fv(bodyP.U("uLo"), lo); gl.uniform3fv(bodyP.U("uSpan"), span);
@@ -798,12 +1098,17 @@ function mountOn(gl, canvas, body, move0, colors, { glow = [], floor = [0.045, 0
     const r = Math.min(window.devicePixelRatio || 1, 2), w = Math.round(canvas.clientWidth * r), h = Math.round(canvas.clientHeight * r);
     if (w && h && (canvas.width !== w || canvas.height !== h)) { canvas.width = w; canvas.height = h; }
   };
-  const model = new Float32Array(16);
+  const model = new Float32Array(16), nrm = new Float32Array(9);
   const drawPiece = g => {
     const m = meshes[g.k], M = g.m;
     model.set([M[0], M[3], M[6], 0, M[1], M[4], M[7], 0, M[2], M[5], M[8], 0, g.c[0], g.c[1], g.c[2], 1]);
+    // normales : comatrice de M (juste aussi pour une pièce étirée), le shader les renormalise
+    const a = [M[0], M[3], M[6]], b = [M[1], M[4], M[7]], c = [M[2], M[5], M[8]];
+    nrm.set([...cross(b, c), ...cross(c, a), ...cross(a, b)]);
     gl.uniformMatrix4fv(gearP.U("uModel"), false, model);
+    gl.uniformMatrix3fv(gearP.U("uNorm"), false, nrm);
     gl.uniform4fv(gearP.U("uGearCol"), GEAR_COL[g.col] || GEAR_COL.metal);
+    gl.uniform2fv(gearP.U("uMat"), GEAR_MAT[g.col] || GEAR_MAT.metal);
     gl.bindBuffer(gl.ARRAY_BUFFER, m.pos); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0);
     gl.bindBuffer(gl.ARRAY_BUFFER, m.nor); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 16, 0);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.idx);
@@ -849,7 +1154,7 @@ function mountOn(gl, canvas, body, move0, colors, { glow = [], floor = [0.045, 0
     gl.uniformMatrix4fv(gearP.U("uMVP"), false, mvp);
     lights(gearP, eye, dirL);
     gl.uniform1f(gearP.U("uFloorOn"), 0);
-    for (const g of gearOf(move, R0, pose, J)) drawPiece(g);
+    for (const g of gearOf(move, R0, pose, J)) if (!masks(g, eye, at)) drawPiece(g);
     // sol en dernier, transparent sur ses bords
     gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
     gl.uniform1f(gearP.U("uFloorOn"), 1); drawPiece(floorDisc); gl.uniform1f(gearP.U("uFloorOn"), 0);
