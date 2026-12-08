@@ -4,6 +4,7 @@ import { isNative, nativeWidget, onNativeSiri, nativeA11y, onNativeA11y } from "
 import { widgetData } from "./widgetdata.js";
 import { state, save, resetAll, currentUser, rankInfo, streak, weekStats, exerciseHistory, allPrograms, getProgram, e1rm, exName, sessionsOn, tombstone } from "./store.js";
 import { generateWeekPlan, ensureWeekPlan, weekPlanNow, todaysMission, weekStrip, estimateMinutes, adaptToGoal, cycleInfo, BLOCKS } from "./planner.js";
+import { programWhyHtml } from "./kinesio-ui.js";
 import { idleTip } from "./brain.js";
 import { testKey, resetClient } from "./ai.js";
 import { whoosh, ringsSvg, speak, vibrate } from "./fx.js";
@@ -385,6 +386,7 @@ function home() {
       }).join("")}</div>
       <div class="week-foot"><span class="small muted">${ws.count >= planned ? `<b class="ok">Semaine bouclée !</b> ${ws.count} séance${ws.count > 1 ? "s" : ""} au compteur.` : `<b>${ws.count}/${planned}</b> séance${planned > 1 ? "s" : ""} · plus que ${left} !`}</span>
         <span class="week-bar" aria-hidden="true"><i style="transform:scaleX(${Math.min(1, ws.count / planned)})"></i></span></div>
+      ${programWhyHtml(now)}
     </div>
 
     ${has ? `<div class="section"><h2>Cette semaine</h2><a href="#/progress">Stats</a></div>

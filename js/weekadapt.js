@@ -3,20 +3,39 @@
 // - muscles de la séance du jour pas remis : l'échanger avec une séance plus loin dans la semaine, sur des muscles prêts ;
 // - pic de charge (js/balance.js) : alléger la séance du jour (une série de moins, charges un peu plus légères) ;
 // - jour libre et muscles en retard : 25 minutes de rattrapage (pas en plus d'une séance manquée faite ce jour-là).
+// - compte existant avec l'ancienne semaine à 3 jours (chaque muscle une seule fois) : le nouveau programme, proposé
+//   (« Appliquer », puis « Annuler » pendant 2 jours), jamais imposé ; un plan réglé à la main est gardé ;
+// - plusieurs signaux de fatigue (plateaux, forme basse répétée, pic de charge) : la semaine allégée plus tôt.
 // Chaque proposition s'applique d'un geste ou se refuse ; un refus ne revient pas de la semaine. Les déplacements ne
 // valent que pour cette semaine (state.weekAdapt, voir planner.js : adaptOf) : le programme type ne change pas.
 import { state, save, getProgram, sessionsOn, weekStart } from "./store.js";
-import { adaptOf, weekPlanNow, isWorkout, generateSession } from "./planner.js";
+import { adaptOf, weekPlanNow, isWorkout, generateSession, planStatus, cycleInfo } from "./planner.js";
+import { stalled, readinessScore } from "./engine.js";
+import { EXERCISES } from "./data.js";
 import { recovery, programStrain } from "./recovery.js";
 import { trainingLoad, balanceOf } from "./balance.js";
 import { MUSCLES } from "./body.js";
 import { LOC } from "./i18n.js";
 import { $$, esc, I } from "./ui.js";
+import { splitName } from "./kinesio-ui.js";
 
 const real = id => { const p = id ? getProgram(id) : null; return p && p.id !== "mobility" && isWorkout(p) ? p : null; };
 const list = names => names.join(", ");
 // typographie française : espace fine insécable avant « : ; ! ? » et après « (la traduction l'ignore, i18n.js)
 const nb = html => html.replace(/ ([?!:;»])/g, "\u202f$1").replace(/« /g, "«\u202f");
+
+// Le profil qui a servi au programme : un refus vaut tant qu'il ne change pas
+const profileSig = () => { const p = state.profile || {}; return `${p.days}|${p.equipment}|${p.goal}|${p.experience}`; };
+// Signaux qui demandent une semaine allégée plus tôt : plateaux, forme basse répétée, pic de charge
+export function deloadSignals(now = new Date()) {
+  const out = [], t = now.getTime();
+  const stuck = Object.keys(state.lifts || {}).filter(id => EXERCISES[id]?.type === "load" && (state.lifts[id].date || 0) > t - 21 * 864e5 && stalled(id));
+  if (stuck.length >= 2) out.push(`${stuck.length} exercices qui stagnent (${stuck.slice(0, 2).map(id => EXERCISES[id].name).join(", ")})`);
+  const ready = (state.sessions || []).filter(s => s.readiness && s.date <= t).slice(-3).map(s => readinessScore(s.readiness));
+  if (ready.length === 3 && ready.every(x => x < 0.6)) out.push("une forme basse aux 3 dernières séances");
+  if (trainingLoad(state.sessions, { now: t }).zone === "spike") out.push("un pic de charge cette semaine");
+  return out;
+}
 
 // Propositions pour aujourd'hui (au plus 2, la plus utile d'abord) : { key, kind, ...données, act }
 export function proposals(now = new Date()) {
@@ -24,8 +43,17 @@ export function proposals(now = new Date()) {
   const dateOf = i => { const d = new Date(start); d.setDate(d.getDate() + i); return d; };
   const doneOn = i => sessionsOn(dateOf(i)).length > 0;
   const doneToday = doneOn(t), today = real(plan[t]), out = [];
+  // 0. le programme de la semaine : le nouveau, proposé aux comptes qui ont l'ancien ; « Annuler » juste après
+  if (state.replanUndo && now.getTime() - state.replanUndo.at < 2 * 864e5) out.push({ key: "replanned", kind: "replanned", act: {} });
+  else if (!state.classic && state.planKeep !== profileSig()) {
+    const st = planStatus();
+    if (st.kind === "legacy") out.push({ key: "replan", kind: "replan", plan: st.plan, act: {} });
+  }
+  // 0 bis. plusieurs signaux de fatigue : la semaine allégée plus tôt
+  const sig = !cycleInfo(now.getTime()).deload && !a.deload && fresh(`deload:${a.week}`) ? deloadSignals(now) : [];
+  if (sig.length >= 2) out.push({ key: `deload:${a.week}`, kind: "deload", reasons: sig, act: { deload: true } });
   const nextFree = () => { for (let i = t + 1; i < 7; i++) if (!real(plan[i])) return i; return -1; };
-  const fresh = key => !a.skip.includes(key);
+  function fresh(key) { return !a.skip.includes(key); }
   // 1. séance manquée hier ou avant-hier (pas faite ce jour-là ni depuis)
   for (const i of [t - 1, t - 2]) {
     const p = i >= 0 ? real(plan[i]) : null;
@@ -60,19 +88,24 @@ export function proposals(now = new Date()) {
 
 // Accepter (déplacements, allègement ; renvoie la séance à lancer pour un rattrapage) ou refuser une proposition
 export function apply(p, now = new Date()) {
+  if (p.kind === "replan") { state.replanUndo = { prev: state.weekPlan, at: now.getTime() }; state.weekPlan = p.plan; save(); return null; }
+  if (p.kind === "replanned") { if (state.replanUndo) state.weekPlan = state.replanUndo.prev; state.replanUndo = null; state.planKeep = profileSig(); save(); return null; }
   const a = adaptOf(now), next = { ...a, moves: { ...a.moves, ...(p.act.moves || {}) }, light: [...a.light], skip: [...a.skip, p.key] };
   if (p.act.light != null) next.light.push(p.act.light);
+  if (p.act.deload) next.deload = true;
   state.weekAdapt = next; save();
   return p.act.start ? generateSession({ ...p.act.start, name: "Séance de rattrapage" }) : null;
 }
 export function dismiss(p, now = new Date()) {
+  if (p.kind === "replan") { state.planKeep = profileSig(); save(); return; }
+  if (p.kind === "replanned") { state.replanUndo = null; save(); return; }
   const a = adaptOf(now);
   state.weekAdapt = { ...a, skip: [...a.skip, p.key] }; save();
 }
 
 /* ---------- Carte de l'accueil ---------- */
 const dayName = (i, now = new Date()) => { const d = weekStart(now); d.setDate(d.getDate() + i); return d.toLocaleDateString(LOC(), { weekday: "long" }); };
-const ICON = { missed: I.clock, tired: I.swap, spike: I.bolt, catchup: I.play };
+const ICON = { missed: I.clock, tired: I.swap, spike: I.bolt, catchup: I.play, replan: I.refresh, replanned: I.undo, deload: I.moon };
 function itemHtml(x) {
   const n = s => `<b>« ${esc(s)} »</b>`;
   const body = {
@@ -83,10 +116,13 @@ function itemHtml(x) {
       <span>Le temps de récupérer pour :</span> <span>${esc(list(x.muscles))}.</span>`, "Échanger"],
     spike: () => ["Grosse semaine", `<span>Ta charge est</span> <b>+${x.pct} %</b> <span>au-dessus de tes 4 semaines d'avant. J'allège la séance du jour : une série de moins par exercice et des charges un peu plus légères.</span>`, "Alléger la séance"],
     catchup: () => ["Jour libre", `<span>En retard ces 4 semaines :</span> <span>${esc(list(x.muscles))}.</span> <span>25 minutes pour les rattraper, sans toucher au reste de ta semaine.</span>`, "Lancer le rattrapage"],
+    replan: () => ["Chaque muscle 2 fois par semaine", `<span>Ta semaine actuelle fait travailler chaque muscle une seule fois. Nouveau programme :</span> <b>${esc(splitName(Object.values(x.plan).filter(id => real(id)).map(String)))}</b><span>, même nombre de séances, et chaque muscle principal 2 à 3 fois.</span>`, "Appliquer"],
+    replanned: () => ["Nouveau programme appliqué", `<span>Ta semaine a changé : chaque muscle 2 fois. Tu préfères l'ancienne ?</span>`, "Annuler"],
+    deload: () => ["Semaine allégée maintenant ?", `<span>Plusieurs signaux :</span> <span>${esc(x.reasons.join(", "))}.</span> <span>Une semaine plus légère maintenant plutôt qu'à la fin du cycle : charges et volume réduits, puis on repart.</span>`, "Alléger cette semaine"],
   }[x.kind]();
   return `<div class="wa-item k-${x.kind}"><span class="wa-ic">${ICON[x.kind]}</span><div class="grow">
     <b class="wa-t">${body[0]}</b><p class="small wa-w">${nb(body[1])}</p>
-    <div class="wa-acts"><button class="btn btn-primary btn-sm" data-wa-go="${esc(x.key)}">${body[2]}</button><button class="btn btn-ghost btn-sm" data-wa-no="${esc(x.key)}">Non merci</button></div>
+    <div class="wa-acts"><button class="btn btn-primary btn-sm" data-wa-go="${esc(x.key)}">${body[2]}</button><button class="btn btn-ghost btn-sm" data-wa-no="${esc(x.key)}">${x.kind === "replan" ? "Garder le mien" : x.kind === "replanned" ? "C'est bon" : "Non merci"}</button></div>
   </div></div>`;
 }
 export function weekAdaptCard(now = new Date()) {
@@ -101,7 +137,7 @@ export function bindWeekAdapt(root, onDone) {
     const x = find(b.dataset.waGo);
     if (!x) return;
     const start = apply(x);
-    onDone({ missed: "Semaine mise à jour", tired: "Séances échangées", spike: "Séance du jour allégée", catchup: "" }[x.kind], start);
+    onDone({ missed: "Semaine mise à jour", tired: "Séances échangées", spike: "Séance du jour allégée", catchup: "", replan: "Nouveau programme de la semaine", replanned: "Ancien programme remis", deload: "Semaine allégée : charges et volume réduits" }[x.kind], start);
   }));
   $$("[data-wa-no]", root).forEach(b => b.addEventListener("click", () => {
     const x = find(b.dataset.waNo);

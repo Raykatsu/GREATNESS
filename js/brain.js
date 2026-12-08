@@ -17,6 +17,8 @@ import { current as coach, coachName, coachPersona } from "./chars/index.js";
 import { LOC, isEn, tr } from "./i18n.js";
 import { banterStyle } from "./banter.js";
 import { plateContext } from "./plate-ui.js";
+import { kinesioContext } from "./kinesio-ui.js";
+import { AI_RULE } from "./kinesio.js";
 
 const norm = s => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
 const pick = a => a[Math.floor(Math.random() * a.length)];
@@ -234,7 +236,13 @@ Tu peux répondre à toutes les questions : entraînement, technique, programmes
 Pour tout ce qui touche au sport, appuie-toi sur les données réelles de l'athlète ci-dessous et cite ses chiffres quand c'est utile.
 Style : ${online ? "direct, précis et structuré. Adapte la longueur à la question : quelques phrases pour une question simple ; pour un programme, une analyse de séance ou une explication, développe avec des titres courts (###), des puces et des chiffres précis (séries, reps, charges en kg, RPE, repos, grammes). Pas de tableaux (l'app ne les affiche pas) : préfère des listes. Pas de généralités ni de remplissage : chaque phrase doit servir." : "direct et concret. 3 à 8 phrases ou une courte liste à puces, sauf si on te demande un programme ou une explication détaillée."} Une petite touche de ton personnage (${coachName()}) de temps en temps, sans en abuser. Mets en **gras** les points clés.
 Sécurité : en cas de douleur ou de blessure, conseille d'arrêter l'exercice et de consulter un professionnel ; ne pose pas de diagnostic médical ; ne donne jamais de dosage de médicament ni de produit dopant. Si tu ne sais pas, dis-le simplement.
-${online ? "Tu as la main sur toute l'app (calories et macros, plan de repas, journal, eau, pesée, séances, programme, objectifs, réglages, coach…) : quand l'athlète demande une modification, fais-la toi-même avec les blocs d'action décrits plus bas, ne lui demande jamais de la faire ni de t'envoyer une phrase." : "L'app exécute automatiquement certaines demandes : créer une séance, modifier le programme de la semaine, l'objectif, les calories, l'eau, la pesée, la couleur de l'app, le mode clair, la taille du texte, la voix… Si l'utilisateur veut une modification de ce genre, donne-lui la phrase exacte à envoyer, par exemple : « Crée une séance dos de 45 min », « Mets Legs le mercredi », « Baisse mes calories de 200 », « Passe l'app en bleu », « Mode clair »."}`;
+${online ? "" : `${AI_RULE}\n`}${online ? "Tu as la main sur toute l'app (calories et macros, plan de repas, journal, eau, pesée, séances, programme, objectifs, réglages, coach…) : quand l'athlète demande une modification, fais-la toi-même avec les blocs d'action décrits plus bas, ne lui demande jamais de la faire ni de t'envoyer une phrase." : "L'app exécute automatiquement certaines demandes : créer une séance, modifier le programme de la semaine, l'objectif, les calories, l'eau, la pesée, la couleur de l'app, le mode clair, la taille du texte, la voix… Si l'utilisateur veut une modification de ce genre, donne-lui la phrase exacte à envoyer, par exemple : « Crée une séance dos de 45 min », « Mets Legs le mercredi », « Baisse mes calories de 200 », « Passe l'app en bleu », « Mode clair »."}`;
+
+// Les repères de kinésiologie de l'app (zones sensibles, fréquence et volume par muscle, bloc, fonctions du jour) : les IA
+// raisonnent comme le moteur local
+function kinesio() {
+  try { const l = kinesioContext(); return l.length ? `Repères de kinésiologie de l'app (ceux du moteur local, à suivre) :\n- ${l.join("\n- ")}` : ""; } catch { return ""; }
+}
 
 export function athleteContext({ full = false } = {}) {
   const p = state.profile;
@@ -254,6 +262,7 @@ export function athleteContext({ full = false } = {}) {
     `Aujourd'hui : ${new Date().toLocaleDateString(LOC(), { weekday: "long", day: "numeric", month: "long", year: "numeric" })}.`,
     `Athlète : ${p.name || "inconnu"}${{ m: ", homme", h: ", homme", f: ", femme" }[p.sex] || ""}${p.age ? `, ${p.age} ans` : ""}, ${p.bodyweight} kg${p.height ? `, ${p.height} cm` : ""}, objectif « ${GOALS[p.goal].name} »${{ debutant: ", niveau débutant", intermediaire: ", niveau intermédiaire", avance: ", niveau avancé" }[p.experience] || ""}, ${p.days} séances/semaine d'environ ${p.minutes || 45} min, matériel : ${{ gym: "salle", db: "haltères", home: "sans matériel" }[p.equipment]}${(p.focus || []).length ? `. Zones à privilégier : ${p.focus.join(", ")}` : ""}.`,
     `Programme de la semaine : ${DAYS.map((d, i) => `${d} ${plan[i] ? getProgram(plan[i])?.name : "repos"}`).join(", ")}.`,
+    kinesio(),
     `Cette semaine : ${w.count} séance(s), ${w.volume} kg, ${w.minutes} min. Série en cours : ${streak()} jour(s). Rang : ${rankInfo().rank.name}.`,
     lifts.length ? `Performances :\n- ${lifts.join("\n- ")}` : "Pas encore de performances enregistrées.",
     recent.length ? `Dernières séances :\n${recent.join("\n")}` : "Aucune séance enregistrée pour l'instant.",

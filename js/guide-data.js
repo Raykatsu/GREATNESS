@@ -21,7 +21,7 @@ export const SECTIONS = [
 ];
 
 // Fonctions que le guide sait ouvrir directement (go.fn)
-export const FNS = ["manual", "body3d", "intervals", "goal", "recovery", "story", "health", "targets", "music", "dance", "coaches", "feedback", "demo", "cam", "video"];
+export const FNS = ["manual", "kin_muscle", "kin_moves", "kin_program", "body3d", "intervals", "goal", "recovery", "story", "health", "targets", "music", "dance", "coaches", "feedback", "demo", "cam", "video"];
 
 const did = s => (s.sessions || []).length > 0;
 const ate = s => Object.values(s.food || {}).some(d => d?.items?.length);
@@ -47,6 +47,9 @@ export const ITEMS = [
     d: "La séance du jour, choisie dans ton programme et adaptée à ton objectif. « Commencer » ouvre l'aperçu, le bouton ⇄ en propose une autre." },
   { id: "week", sec: "home", ic: "📅", t: "Ta semaine", w: "Accueil → Ta semaine", go: { to: "#/", spot: ".week-card" },
     d: "Ton programme sur sept jours. Touche un jour pour changer sa séance ou le passer en repos." },
+  { id: "whyprog", sec: "home", ic: "🧠", t: "Pourquoi ce programme ?", w: "Accueil → Ta semaine → Pourquoi ce programme ?",
+    go: { to: "#/", spot: ".week-why", miss: "Choisis d'abord ton programme de la semaine : l'explication apparaît sous « Ta semaine »." },
+    d: "Le coach explique ses choix en quatre lignes : la répartition de ta semaine, la fréquence et les séries par muscle face aux repères, le bloc du cycle." },
   { id: "weekadapt", sec: "home", ic: "🔄", t: "Semaine qui s'adapte", w: "Accueil", auto: s => (s.weekAdapt?.skip || []).length > 0,
     go: { to: "#/", spot: "#wa-card", miss: "Rien à adapter aujourd'hui : le coach propose quand c'est utile (séance manquée, muscles pas remis, grosse semaine, jour libre)." },
     d: "Séance manquée, muscles pas remis, grosse semaine, jour libre : le coach propose d'ajuster ta semaine en un geste (pour cette semaine seulement)." },
@@ -71,6 +74,12 @@ export const ITEMS = [
     d: "Des séances douces pour le dos, la nuque, les épaules, les genoux, les hanches et les poignets, plus la mobilité et la souplesse. Ce n'est pas un avis médical." },
   { id: "manual", sec: "train", ic: "📕", t: "Manuel des exercices", w: "Séances → Manuel des exercices", go: { fn: "manual" },
     d: "Tous les mouvements rangés par muscle sur une vraie planche d'anatomie, avec une recherche et la démo animée de chacun." },
+  { id: "kin_muscle", sec: "train", ic: "🫀", t: "La fiche de chaque muscle", w: "Séances → Manuel → un muscle", go: { fn: "kin_muscle" },
+    d: "D'où il part, où il s'attache, ce qu'il fait, ses portions et l'exercice qui vise chacune : le haut des pecs, le chef long du triceps, le soléaire…" },
+  { id: "kin_moves", sec: "train", ic: "🦴", t: "Comprendre le mouvement", w: "Séances → Manuel → Comprendre le mouvement", go: { fn: "kin_moves" },
+    d: "Flexion, extension, abduction, rotations ; les plans sagittal, frontal et transversal ; concentrique et excentrique. Chaque notion avec sa démo." },
+  { id: "kin_program", sec: "train", ic: "🧭", t: "Programmer l'entraînement", w: "Séances → Manuel → Programmer l'entraînement", go: { fn: "kin_program" },
+    d: "Volume, intensité, fréquence, densité, progression et délestage : les repères, les splits, des semaines types, et où tu en es cette semaine." },
   { id: "body3d", sec: "train", ic: "🧍", t: "Le corps en 3D", w: "Séances → Manuel → Voir en 3D", go: { fn: "body3d" },
     d: "Fais tourner le corps humain au doigt, zoome, et touche un muscle pour le nommer et voir ses exercices." },
   { id: "intervals", sec: "train", ic: "⏲️", t: "Minuteur d'intervalles", w: "Séances → Minuteur d'intervalles", go: { fn: "intervals" },
@@ -96,13 +105,13 @@ export const ITEMS = [
   { id: "overload", sec: "live", ic: "📈", t: "Surcharge progressive expliquée", w: "Aperçu de la séance, en séance et à la fin", auto: did,
     d: "Une rep de plus, puis de la charge quand tu le mérites, selon ton ressenti. L'app dit pourquoi : « haut de la fourchette atteint : +2,5 kg »." },
   { id: "sets", sec: "live", ic: "✅", t: "Valider une série", w: "En séance", auto: did,
-    d: "Ajuste les kilos et les reps, valide, puis dis si c'était facile ou dur : la charge et le repos de la série suivante sont recalculés." },
+    d: "Valide, puis dis si c'était facile ou dur : d'après ta réserve et ta fatigue habituelle, la charge, les reps et le repos de la série suivante sont recalculés, avec la raison." },
   { id: "rest", sec: "live", ic: "⏳", t: "Minuteur de repos", w: "En séance",
     d: "Le repos se lance tout seul après chaque série. Téléphone verrouillé, une notification te prévient quand c'est reparti." },
   { id: "demo", sec: "live", ic: "▶️", t: "Démos animées en 3D", w: "Bouton ▶ à côté de chaque exercice", go: { fn: "demo" },
     d: "Le corps anatomique fait le mouvement : tourne autour au doigt, ralentis-le, et vois le muscle moteur s'allumer pendant l'effort." },
-  { id: "swap", sec: "live", ic: "🔁", t: "Remplacer un exercice", w: "En séance → Coach",
-    d: "Machine prise, gêne ou douleur : le coach propose un autre exercice qui travaille les mêmes muscles." },
+  { id: "swap", sec: "live", ic: "🔁", t: "Remplacer un exercice", w: "En séance → Remplacer",
+    d: "Machine prise, gêne ou douleur : les remplaçants sont classés (même fonction du muscle d'abord), et chacun dit ce qu'il garde et ce qu'il change." },
   { id: "voice", sec: "live", ic: "🎙️", t: "Mains libres", w: "En séance → micro",
     d: "Touche le micro et dis « 8 reps, difficile » ou « Coach, combien de repos ? » : plus besoin de toucher l'écran." },
   { id: "cam", sec: "live", ic: "📷", t: "Caméra : reps et posture", w: "En séance → Caméra, ou Démo → Vérifier ma technique", go: { fn: "cam" },

@@ -54,6 +54,9 @@ const demoId = () => todaysMission().program?.exercises?.find(e => EXERCISES[e.i
 const squat = () => ({ ...EXERCISES.squat, id: "squat" });
 const FN = {
   manual: () => openManual(),
+  kin_muscle: () => openManual({ muscle: "pecs" }),
+  kin_moves: () => openManual({ chapter: "moves" }),
+  kin_program: () => openManual({ chapter: "program" }),
   body3d: () => import("./body3d.js").then(m => m.openBody3D()),
   intervals: () => openIntervals(),
   goal: () => openGoalCreate(),

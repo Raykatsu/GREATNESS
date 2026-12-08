@@ -105,6 +105,7 @@ const question = q => ({ token: "t", system: "Tu es Kitty.", messages: [{ role: 
 const Q = question("Combien de protéines par jour pour prendre du muscle ?");
 const WEBQ = question("Quelles sont les dernières études sur la créatine ?");
 const reset = () => { mode = {}; quota = { ok: true, user: "alex", remaining: 41 }; };
+const RULE = "Quand tu choisis, remplaces ou retires un exercice, justifie-le en une phrase par la fonction du muscle (action articulaire, plan, position) et respecte les zones sensibles.";
 // La fonction retient les modèles lents et les refus ; le diagnostic remet cette mémoire à zéro.
 const forget = async () => { reset(); await diagnose(); };
 
@@ -122,9 +123,19 @@ test("question d'entraînement : meilleur modèle, réflexion courte, sans reche
   assert.deepEqual(g.body.contents.map(c => c.role), ["user"]); // la conversation commence par l'utilisateur
   assert.ok(g.body.systemInstruction.parts[0].text.startsWith("Tu es le coach sportif de l'app GREATNESS"));
   assert.ok(g.body.systemInstruction.parts[0].text.endsWith("Tu es Kitty."));
+  // les IA raisonnent comme le moteur local (js/kinesio.js, AI_RULE)
+  assert.ok(g.body.systemInstruction.parts[0].text.includes(RULE));
   const take = calls.find(c => c.url.endsWith("/rpc/gt_ai_take"));
   assert.equal(take.headers.apikey, "sb_secret_abc"); // nouvelle clé secrète, sans en-tête Authorization
   assert.equal(take.headers.Authorization, undefined);
+});
+
+test("app en anglais : réponse en anglais, même règle de kinésiologue", async () => {
+  await forget();
+  await ask({ ...Q, lang: "en" });
+  const sys = gem()[0].body.systemInstruction.parts[0].text;
+  assert.match(sys, /Answer ALWAYS in English/);
+  assert.ok(sys.includes(RULE));
 });
 
 test("question d'actualité : recherche Google et sources", async () => {

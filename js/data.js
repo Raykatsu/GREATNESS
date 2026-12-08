@@ -338,6 +338,6 @@ export const QUOTES = [
 export const GOALS = {
   force:  { name: "Force",           mainReps: [4, 6],   accReps: [8, 10],  mainRest: 180, accRest: 90, rpe: 8 },
   muscle: { name: "Prise de muscle", mainReps: [6, 10],  accReps: [10, 15], mainRest: 120, accRest: 75, rpe: 8 },
-  seche:  { name: "Sèche",           mainReps: [8, 12],  accReps: [12, 15], mainRest: 90,  accRest: 45, rpe: 8 },
+  seche:  { name: "Sèche",           mainReps: [8, 12],  accReps: [12, 15], mainRest: 90,  accRest: 60, rpe: 8 }, // densité : jamais sous 1 min (repère kinesio.js)
   forme:  { name: "Forme générale",  mainReps: [8, 12],  accReps: [10, 15], mainRest: 90,  accRest: 60, rpe: 7 },
 };

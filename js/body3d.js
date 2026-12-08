@@ -258,8 +258,9 @@ export function openBody3D({ title = "Le corps humain", cls = null, legend = [],
     if (!part) { tip.hidden = true; return; }
     const m = MUSCLES[part];
     tip.hidden = false;
-    tip.innerHTML = m ? `<b>${esc(m)}</b>${onMuscle ? `<button class="chip red" id="b3d-go">${I.play} Voir les exercices</button>` : ""}` : `<b>${esc(PART_NAME[part] || part)}</b>`;
-    $("#b3d-go", tip)?.addEventListener("click", () => { sh.close(); onMuscle(part); });
+    tip.innerHTML = m ? `<b>${esc(m)}</b><button class="chip red" id="b3d-go">${I.play} Sa fiche et ses exercices</button>` : `<b>${esc(PART_NAME[part] || part)}</b>`;
+    // la fiche du muscle (origine, insertion, fonctions, portions) et ses exercices : le Manuel
+    $("#b3d-go", tip)?.addEventListener("click", () => { sh.close(); if (onMuscle) onMuscle(part); else import("./manual.js").then(x => x.openManual({ muscle: part })); });
   };
   $$("#b3d-views button", sh.el).forEach(b => b.onclick = () => {
     $$("#b3d-views button", sh.el).forEach(x => x.classList.toggle("on", x === b));

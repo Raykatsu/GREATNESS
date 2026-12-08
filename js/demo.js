@@ -6,56 +6,37 @@ import { figure, bodyMap, muscleNames } from "./body.js";
 import { moveOf, sayOf, viewLabel, effortOf, fastOf } from "./moves.js";
 import { phaseAt, stageAt } from "./anim.js";
 import { roles, roleClass, activation } from "./biomech.js";
+import { mistakesOf } from "./kinesio.js";
+import { exerciseFiche, mistakesHtml } from "./kinesio-ui.js";
 import { camFor, openCam } from "./cam.js";
 import { $, $$, esc, I, sheet } from "./ui.js";
 
-// Pour chaque type de mouvement. Le mouvement va de la position A à la position B (« go ») puis revient (« back ») ;
+// Pour chaque type de mouvement (les erreurs fréquentes et leur conséquence : js/kinesio.js). Le mouvement va de la
+// position A à la position B (« go ») puis revient (« back ») ;
 // la phase où l'on pousse ou tire (on souffle) vient de effortOf (moves.js).
 const GUIDE = {
-  squat: { setup: "Pieds largeur d'épaules, pointes légèrement ouvertes, abdos serrés.", go: "Descends en poussant les hanches en arrière, genoux dans l'axe des pieds.", back: "Remonte en poussant fort dans le sol, buste droit.",
-    mistakes: ["Genoux qui rentrent vers l'intérieur", "Talons qui décollent du sol", "Dos qui s'arrondit en bas"] },
-  lunge: { setup: "Debout, pieds largeur de hanches, regard devant toi.", go: "Fais un grand pas et descends jusqu'à frôler le sol avec le genou arrière.", back: "Pousse sur le talon avant pour revenir.",
-    mistakes: ["Genou avant qui part vers l'intérieur", "Buste trop penché en avant", "Pas trop court"] },
-  legext: { setup: "Assis, dos contre le dossier, rouleau sur le bas des tibias.", go: "Tends les jambes jusqu'en haut, sans à-coup.", back: "Redescends lentement en contrôlant.",
-    mistakes: ["Lancer la charge avec de l'élan", "Fesses qui décollent du siège"] },
-  legcurl: { setup: "Rouleau juste au-dessus des talons, hanches bien collées au banc.", go: "Ramène les talons vers les fesses.", back: "Allonge les jambes lentement.",
-    mistakes: ["Hanches qui se soulèvent", "Redescendre trop vite"] },
-  hinge: { setup: "Pieds largeur de hanches, charge près des jambes, dos plat, épaules au-dessus de la barre.", go: "Penche le buste en poussant les fesses loin derrière, dos bien plat.", back: "Remonte en serrant les fessiers, hanches vers l'avant.",
-    mistakes: ["Dos rond : le plus dangereux", "Charge qui s'éloigne des jambes", "Se cambrer en haut"] },
-  bridge: { setup: "Haut du dos sur le banc (ou au sol), pieds à plat, tibias verticaux en haut.", go: "Monte les hanches jusqu'à aligner genoux, hanches et épaules.", back: "Redescends sans relâcher complètement.",
-    mistakes: ["Cambrer le bas du dos au lieu de serrer les fessiers", "Pieds trop loin ou trop près"] },
-  press_h: { setup: "Allongé, yeux sous la barre, omoplates serrées, pieds bien ancrés au sol.", go: "Descends la barre jusqu'au bas des pectoraux, coudes à environ 45°.", back: "Pousse la barre vers le haut.",
-    mistakes: ["Coudes trop écartés : les épaules souffrent", "Fesses qui décollent du banc", "Barre qui rebondit sur la poitrine"] },
-  pushup: { setup: "Mains un peu plus larges que les épaules, corps gainé de la tête aux pieds.", go: "Descends la poitrine près du sol, coudes vers l'arrière.", back: "Repousse le sol en gardant le corps bien droit.",
-    mistakes: ["Hanches qui s'affaissent", "Fesses trop hautes", "Descente incomplète"] },
-  dips: { setup: "Bras tendus sur les barres, épaules basses, buste légèrement penché.", go: "Descends jusqu'à ce que les bras forment un angle droit.", back: "Pousse pour remonter, sans verrouiller brutalement.",
-    mistakes: ["Descendre trop bas : les épaules souffrent", "Épaules qui remontent vers les oreilles"] },
-  press_v: { setup: "Charge à hauteur d'épaules, abdos et fessiers serrés.", go: "Pousse au-dessus de la tête, à la verticale.", back: "Redescends sous contrôle jusqu'aux épaules.",
-    mistakes: ["Se cambrer en poussant", "Pousser devant soi au lieu de vers le haut"] },
-  raise: { setup: "Debout, charges le long du corps, coudes légèrement fléchis.", go: "Monte les bras sur les côtés jusqu'à hauteur d'épaules.", back: "Redescends lentement.",
-    mistakes: ["Prendre de l'élan avec le buste", "Monter plus haut que les épaules", "Hausser les épaules"] },
-  fly: { setup: "Bras tendus devant la poitrine, coudes légèrement fléchis.", go: "Ouvre les bras en arc de cercle jusqu'à sentir l'étirement.", back: "Referme comme pour enlacer un arbre.",
-    mistakes: ["Bras complètement tendus : les coudes souffrent", "Ouvrir trop loin"] },
-  pull_v: { setup: "Mains un peu plus larges que les épaules, bras tendus, épaules basses.", go: "Tire en ramenant les coudes vers les côtes, poitrine vers la barre.", back: "Redescends lentement jusqu'aux bras tendus.",
-    mistakes: ["Se balancer", "Amplitude incomplète", "Épaules qui remontent vers les oreilles"] },
-  row: { setup: "Buste penché à environ 45°, dos plat, bras tendus.", go: "Tire vers le nombril en serrant les omoplates.", back: "Allonge les bras sous contrôle.",
-    mistakes: ["Dos qui s'arrondit", "Tirer seulement avec les bras", "Se redresser pour tricher"] },
-  curl: { setup: "Debout, coudes collés au corps, paumes vers l'avant.", go: "Plie les coudes pour monter la charge vers les épaules.", back: "Redescends lentement jusqu'aux bras presque tendus.",
-    mistakes: ["Coudes qui avancent", "Balancer le buste", "Redescendre trop vite"] },
-  tri_ext: { setup: "Coudes collés au corps, ils ne bougent pas.", go: "Tends les bras en gardant les coudes fixes.", back: "Reviens doucement jusqu'à l'angle droit.",
-    mistakes: ["Coudes qui s'écartent", "Pousser avec le poids du corps"] },
-  shrug: { setup: "Debout, charges le long du corps, bras tendus.", go: "Monte les épaules vers les oreilles.", back: "Redescends lentement.",
-    mistakes: ["Rouler les épaules", "Plier les bras"] },
-  calf: { setup: "Avant des pieds sur une marche, talons dans le vide.", go: "Monte sur la pointe des pieds le plus haut possible.", back: "Redescends lentement sous la marche.",
-    mistakes: ["Rebondir en bas", "Amplitude trop courte"] },
-  crunch: { setup: "Allongé, genoux pliés, mains sur les tempes sans tirer.", go: "Enroule le haut du dos en rapprochant les côtes du bassin.", back: "Redescends sans relâcher complètement.",
-    mistakes: ["Tirer sur la nuque", "Utiliser l'élan"] },
-  plank: { setup: "En appui sur les avant-bras, coudes sous les épaules.", go: "Tiens la position : corps droit de la tête aux talons.", back: "Respire calmement sans bouger.",
-    mistakes: ["Hanches qui tombent", "Fesses trop hautes", "Bloquer sa respiration"] },
-  cardio: { setup: "Debout, sur l'avant des pieds, bras relâchés.", go: "Saute en écartant bras et jambes.", back: "Reviens en position de départ.",
-    mistakes: ["Atterrir sur les talons", "Partir trop vite et s'épuiser"] },
-  stretch: { setup: "Mets-toi en place sans forcer.", go: "Va doucement vers l'étirement, jusqu'à une tension agréable.", back: "Reviens lentement.",
-    mistakes: ["Forcer jusqu'à la douleur", "Faire des à-coups"] },
+  squat: { setup: "Pieds largeur d'épaules, pointes légèrement ouvertes, abdos serrés.", go: "Descends en poussant les hanches en arrière, genoux dans l'axe des pieds.", back: "Remonte en poussant fort dans le sol, buste droit." },
+  lunge: { setup: "Debout, pieds largeur de hanches, regard devant toi.", go: "Fais un grand pas et descends jusqu'à frôler le sol avec le genou arrière.", back: "Pousse sur le talon avant pour revenir." },
+  legext: { setup: "Assis, dos contre le dossier, rouleau sur le bas des tibias.", go: "Tends les jambes jusqu'en haut, sans à-coup.", back: "Redescends lentement en contrôlant." },
+  legcurl: { setup: "Rouleau juste au-dessus des talons, hanches bien collées au banc.", go: "Ramène les talons vers les fesses.", back: "Allonge les jambes lentement." },
+  hinge: { setup: "Pieds largeur de hanches, charge près des jambes, dos plat, épaules au-dessus de la barre.", go: "Penche le buste en poussant les fesses loin derrière, dos bien plat.", back: "Remonte en serrant les fessiers, hanches vers l'avant." },
+  bridge: { setup: "Haut du dos sur le banc (ou au sol), pieds à plat, tibias verticaux en haut.", go: "Monte les hanches jusqu'à aligner genoux, hanches et épaules.", back: "Redescends sans relâcher complètement." },
+  press_h: { setup: "Allongé, yeux sous la barre, omoplates serrées, pieds bien ancrés au sol.", go: "Descends la barre jusqu'au bas des pectoraux, coudes à environ 45°.", back: "Pousse la barre vers le haut." },
+  pushup: { setup: "Mains un peu plus larges que les épaules, corps gainé de la tête aux pieds.", go: "Descends la poitrine près du sol, coudes vers l'arrière.", back: "Repousse le sol en gardant le corps bien droit." },
+  dips: { setup: "Bras tendus sur les barres, épaules basses, buste légèrement penché.", go: "Descends jusqu'à ce que les bras forment un angle droit.", back: "Pousse pour remonter, sans verrouiller brutalement." },
+  press_v: { setup: "Charge à hauteur d'épaules, abdos et fessiers serrés.", go: "Pousse au-dessus de la tête, à la verticale.", back: "Redescends sous contrôle jusqu'aux épaules." },
+  raise: { setup: "Debout, charges le long du corps, coudes légèrement fléchis.", go: "Monte les bras sur les côtés jusqu'à hauteur d'épaules.", back: "Redescends lentement." },
+  fly: { setup: "Bras tendus devant la poitrine, coudes légèrement fléchis.", go: "Ouvre les bras en arc de cercle jusqu'à sentir l'étirement.", back: "Referme comme pour enlacer un arbre." },
+  pull_v: { setup: "Mains un peu plus larges que les épaules, bras tendus, épaules basses.", go: "Tire en ramenant les coudes vers les côtes, poitrine vers la barre.", back: "Redescends lentement jusqu'aux bras tendus." },
+  row: { setup: "Buste penché à environ 45°, dos plat, bras tendus.", go: "Tire vers le nombril en serrant les omoplates.", back: "Allonge les bras sous contrôle." },
+  curl: { setup: "Debout, coudes collés au corps, paumes vers l'avant.", go: "Plie les coudes pour monter la charge vers les épaules.", back: "Redescends lentement jusqu'aux bras presque tendus." },
+  tri_ext: { setup: "Coudes collés au corps, ils ne bougent pas.", go: "Tends les bras en gardant les coudes fixes.", back: "Reviens doucement jusqu'à l'angle droit." },
+  shrug: { setup: "Debout, charges le long du corps, bras tendus.", go: "Monte les épaules vers les oreilles.", back: "Redescends lentement." },
+  calf: { setup: "Avant des pieds sur une marche, talons dans le vide.", go: "Monte sur la pointe des pieds le plus haut possible.", back: "Redescends lentement sous la marche." },
+  crunch: { setup: "Allongé, genoux pliés, mains sur les tempes sans tirer.", go: "Enroule le haut du dos en rapprochant les côtes du bassin.", back: "Redescends sans relâcher complètement." },
+  plank: { setup: "En appui sur les avant-bras, coudes sous les épaules.", go: "Tiens la position : corps droit de la tête aux talons.", back: "Respire calmement sans bouger." },
+  cardio: { setup: "Debout, sur l'avant des pieds, bras relâchés.", go: "Saute en écartant bras et jambes.", back: "Reviens en position de départ." },
+  stretch: { setup: "Mets-toi en place sans forcer.", go: "Va doucement vers l'étirement, jusqu'à une tension agréable.", back: "Reviens lentement." },
 };
 const fallback = GUIDE.stretch;
 
@@ -126,7 +107,8 @@ export function openDemo(id) {
     <ol class="demo-steps">${steps.map(([k, t], i) => `<li data-step="${k}"><span class="tnum">${i + 1}</span>${esc(t)}</li>`).join("")}</ol>
     <h3 class="demo-h">Respiration</h3><p>${esc(breathing(g, id))}</p>
     ${ex.cues?.length ? `<h3 class="demo-h">Les points clés</h3><ul class="demo-list ok">${ex.cues.map(c => `<li>${I.check}${esc(c)}</li>`).join("")}</ul>` : ""}
-    <h3 class="demo-h">Erreurs à éviter</h3><ul class="demo-list ko">${g.mistakes.map(c => `<li>${I.x}${esc(c)}</li>`).join("")}</ul>
+    ${exerciseFiche(id)}
+    <h3 class="demo-h">Erreurs à éviter, et ce qu'elles coûtent</h3>${mistakesHtml(mistakesOf(id))}
     ${ex.alts?.length ? `<p class="small muted mt">Variante plus simple ou sans le matériel : ${ex.alts.filter(a => EXERCISES[a]).map(a => `<button class="link" data-demo="${esc(a)}">${esc(EXERCISES[a].name)}</button>`).join(", ")}.</p>` : ""}
     <p class="xs muted mt">Commence léger : la technique d'abord, la charge ensuite.</p>
   </div>`, { z: 85, onClose: () => { closed = true; cancelAnimationFrame(raf); v3?.destroy(); } });
@@ -208,6 +190,7 @@ export function openDemo(id) {
     if (want3d) start3d(); else show3d(false);
     if (!playing) frame(performance.now());
   };
+  $$("[data-kin-muscle]", sh.el).forEach(b => b.onclick = () => import("./manual.js").then(m => m.openManual({ muscle: b.dataset.kinMuscle })));
   $("#dm-cam", sh.el)?.addEventListener("click", () => { setPlaying(false); openCam({ ...ex, id }, { practice: true }); });
   // coach vidéo : chargé seulement quand on s'en sert
   $("#dm-video", sh.el)?.addEventListener("click", () => { setPlaying(false); import("./videocoach.js").then(m => m.openVideoCoach({ ...ex, id })); });
