@@ -1296,8 +1296,9 @@ export function mountDemo3D(canvas, body, move0, colors, opts = {}) {
     throw Object.assign(e instanceof Error ? e : new Error(String(e)), { code: lostNow ? "lost" : "js" }); // bug de calcul : à corriger
   }
 }
-function mountOn(gl, canvas, body, move0, colors, { glow = [], floor = [0.045, 0.05, 0.065], onReady, onLost, id, camera } = {}) {
-  const move = forDemo(move0, id);
+// La carte graphique prête pour un corps : programmes, sommets du corps, maillages du matériel. Préparé une fois par
+// contexte, partagé par les démos qu'il dessine (la démo en grand, ou toutes les vignettes ensemble).
+function gpuOf(gl, body) {
   if (!body.skin || !body.rig) throw glError("load", "Corps 3D sans squelette");
   const R0 = rigOf(body), NC = body.parts.length, NT = R0.nb + (R0.hands ? 24 : 0);
   // place des données du corps dans la carte graphique (au moins 128 vecteurs partout ; on reste en dessous)
@@ -1316,6 +1317,32 @@ function mountOn(gl, canvas, body, move0, colors, { glow = [], floor = [0.045, 0
   const lo = body.lo, span = body.hi.map((h, i) => h - lo[i]);
   gl.useProgram(bodyP.p);
   gl.uniform3fv(bodyP.U("uLo"), lo); gl.uniform3fv(bodyP.U("uSpan"), span);
+  gl.enable(gl.DEPTH_TEST); gl.clearColor(0, 0, 0, 0);
+  const model = new Float32Array(16), nrm = new Float32Array(9);
+  const drawPiece = g => {
+    const m = meshes[g.k], M = g.m;
+    model.set([M[0], M[3], M[6], 0, M[1], M[4], M[7], 0, M[2], M[5], M[8], 0, g.c[0], g.c[1], g.c[2], 1]);
+    // normales : comatrice de M (juste aussi pour une pièce étirée), le shader les renormalise
+    const a = [M[0], M[3], M[6]], b = [M[1], M[4], M[7]], c = [M[2], M[5], M[8]];
+    nrm.set([...cross(b, c), ...cross(c, a), ...cross(a, b)]);
+    gl.uniformMatrix4fv(gearP.U("uModel"), false, model);
+    gl.uniformMatrix3fv(gearP.U("uNorm"), false, nrm);
+    gl.uniform4fv(gearP.U("uGearCol"), GEAR_COL[g.col] || GEAR_COL.metal);
+    gl.uniform2fv(gearP.U("uMat"), GEAR_MAT[g.col] || GEAR_MAT.metal);
+    gl.bindBuffer(gl.ARRAY_BUFFER, m.pos); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, m.nor); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 16, 0);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.idx);
+    gl.drawElements(gl.TRIANGLES, m.n, gl.UNSIGNED_SHORT, 0);
+  };
+  const lights = (P, eye, dirL) => {
+    gl.uniform3fv(P.U("uEye"), eye); gl.uniform3fv(P.U("uKey"), dirL(-0.55, 0.65, 0.55)); gl.uniform3fv(P.U("uFill"), dirL(0.8, 0.1, 0.4)); gl.uniform3fv(P.U("uBack"), dirL(0.2, 0.4, -0.9));
+  };
+  return { gl, body, R0, NC, bodyP, gearP, bodyB, drawPiece, lights };
+}
+// Un mouvement à l'écran : son cadrage, ses couleurs, son sol. draw(p, act, w, h) le dessine dans la zone courante
+// (viewport) de w × h pixels ; cam (yaw, pitch, zoom) se règle au doigt, yaw0 et pitch0 sont le cadrage de départ.
+function sceneOf(G, move0, colors, { glow = [], floor = [0.045, 0.05, 0.065], id, camera } = {}) {
+  const { gl, body, R0, NC, bodyP, gearP, bodyB, drawPiece, lights } = G, move = forDemo(move0, id);
   let bones = null;
   // couleurs : une par groupe ; les groupes qui s'allument (agonistes) changent à chaque image
   const col = new Float32Array(NC * 4);
@@ -1334,43 +1361,11 @@ function mountOn(gl, canvas, body, move0, colors, { glow = [], floor = [0.045, 0
   const across = side ? ext[2] : ext[0], tall = top ? Math.max(ext[1], ext[2]) : ext[1], deep = side ? ext[0] : top ? ext[1] : ext[2];
   const fit = aspect => { const tv = Math.tan(FOV / 2); return Math.max(1.1, Math.max(tall / 2 / tv, across / 2 / (tv * aspect)) * 1.1 + deep / 2); };
   const cam = { yaw: camera?.yaw ?? yaw0, pitch: camera?.pitch ?? pitch0, zoom: 1 };
-  gl.enable(gl.DEPTH_TEST); gl.clearColor(0, 0, 0, 0);
-  const size = () => {
-    const r = Math.min(window.devicePixelRatio || 1, 2), w = Math.round(canvas.clientWidth * r), h = Math.round(canvas.clientHeight * r);
-    if (w && h && (canvas.width !== w || canvas.height !== h)) { canvas.width = w; canvas.height = h; }
-  };
-  const model = new Float32Array(16), nrm = new Float32Array(9);
-  const drawPiece = g => {
-    const m = meshes[g.k], M = g.m;
-    model.set([M[0], M[3], M[6], 0, M[1], M[4], M[7], 0, M[2], M[5], M[8], 0, g.c[0], g.c[1], g.c[2], 1]);
-    // normales : comatrice de M (juste aussi pour une pièce étirée), le shader les renormalise
-    const a = [M[0], M[3], M[6]], b = [M[1], M[4], M[7]], c = [M[2], M[5], M[8]];
-    nrm.set([...cross(b, c), ...cross(c, a), ...cross(a, b)]);
-    gl.uniformMatrix4fv(gearP.U("uModel"), false, model);
-    gl.uniformMatrix3fv(gearP.U("uNorm"), false, nrm);
-    gl.uniform4fv(gearP.U("uGearCol"), GEAR_COL[g.col] || GEAR_COL.metal);
-    gl.uniform2fv(gearP.U("uMat"), GEAR_MAT[g.col] || GEAR_MAT.metal);
-    gl.bindBuffer(gl.ARRAY_BUFFER, m.pos); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0);
-    gl.bindBuffer(gl.ARRAY_BUFFER, m.nor); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 16, 0);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.idx);
-    gl.drawElements(gl.TRIANGLES, m.n, gl.UNSIGNED_SHORT, 0);
-  };
   const floorR = Math.max(1.2, B.r * 1.5);
   const floorDisc = { k: "cyl", c: [B.c[0], -0.003, B.c[2]], m: mm(arc([1, 0, 0], [0, 1, 0]), [0.002, 0, 0, 0, floorR, 0, 0, 0, floorR]) };
-  gl.useProgram(gearP.p);
-  gl.uniform4fv(gearP.U("uFloor"), [B.c[0], B.c[2], floorR * 0.35, floorR]); gl.uniform3fv(gearP.U("uFloorCol"), floor);
-  let dead = false, last = { p: 0, act: 0 };
-  const lights = (P, eye, dirL) => {
-    gl.uniform3fv(P.U("uEye"), eye); gl.uniform3fv(P.U("uKey"), dirL(-0.55, 0.65, 0.55)); gl.uniform3fv(P.U("uFill"), dirL(0.8, 0.1, 0.4)); gl.uniform3fv(P.U("uBack"), dirL(0.2, 0.4, -0.9));
-  };
-  function draw(p = last.p, act = last.act) {
-    if (dead) return;
-    last = { p, act };
-    size();
-    gl.viewport(0, 0, canvas.width, canvas.height);
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  function draw(p, act, w, h) {
     const J = lift(move, p), pose = retarget(R0, J);
-    const aspect = canvas.width / Math.max(1, canvas.height);
+    const aspect = w / Math.max(1, h);
     const at = camera?.target === "hand" ? pose.grip.r : camera?.target || B.c;
     const eye = orbitEye(at, cam.yaw, cam.pitch, (camera?.dist ?? fit(aspect)) * cam.zoom);
     const mvp = mul(perspective(FOV, aspect, 0.02, 30), lookAt(eye, at, [0, 1, 0]));
@@ -1389,9 +1384,10 @@ function mountOn(gl, canvas, body, move0, colors, { glow = [], floor = [0.045, 0
     gl.bindBuffer(gl.ARRAY_BUFFER, bodyB.skin); gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, false, 4, 0);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, bodyB.idx);
     gl.drawElements(gl.TRIANGLES, body.t * 3, gl.UNSIGNED_INT, 0);
-    // matériel : maillages rigides
+    // matériel : maillages rigides ; le sol de ce mouvement (le programme sert à toutes les démos du contexte)
     gl.disableVertexAttribArray(2);
     gl.useProgram(gearP.p);
+    gl.uniform4fv(gearP.U("uFloor"), [B.c[0], B.c[2], floorR * 0.35, floorR]); gl.uniform3fv(gearP.U("uFloorCol"), floor);
     gl.uniformMatrix4fv(gearP.U("uMVP"), false, mvp);
     lights(gearP, eye, dirL);
     gl.uniform1f(gearP.U("uFloorOn"), 0);
@@ -1400,6 +1396,23 @@ function mountOn(gl, canvas, body, move0, colors, { glow = [], floor = [0.045, 0
     gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
     gl.uniform1f(gearP.U("uFloorOn"), 1); drawPiece(floorDisc); gl.uniform1f(gearP.U("uFloorOn"), 0);
     gl.depthMask(true); gl.disable(gl.BLEND);
+  }
+  return { cam, yaw0, pitch0, draw };
+}
+function mountOn(gl, canvas, body, move0, colors, { onReady, onLost, ...opts } = {}) {
+  const S = sceneOf(gpuOf(gl, body), move0, colors, opts), cam = S.cam;
+  const size = () => {
+    const r = Math.min(window.devicePixelRatio || 1, 2), w = Math.round(canvas.clientWidth * r), h = Math.round(canvas.clientHeight * r);
+    if (w && h && (canvas.width !== w || canvas.height !== h)) { canvas.width = w; canvas.height = h; }
+  };
+  let dead = false, last = { p: 0, act: 0 };
+  function draw(p = last.p, act = last.act) {
+    if (dead) return;
+    last = { p, act };
+    size();
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    S.draw(p, act, canvas.width, canvas.height);
   }
   // gestes : glisser = tourner, pincer (ou molette) = zoomer, double-toucher = recadrer
   const pts = new Map();
@@ -1437,7 +1450,7 @@ function mountOn(gl, canvas, body, move0, colors, { glow = [], floor = [0.045, 0
   canvas.addEventListener("pointerup", upH);
   canvas.addEventListener("pointercancel", upH);
   canvas.addEventListener("wheel", e => { e.preventDefault(); cam.zoom = Math.max(0.45, Math.min(1.8, cam.zoom * (1 + Math.sign(e.deltaY) * 0.1))); draw(); }, { passive: false });
-  function reset() { Object.assign(cam, { yaw: yaw0, pitch: pitch0, zoom: 1 }); draw(); }
+  function reset() { Object.assign(cam, { yaw: S.yaw0, pitch: S.pitch0, zoom: 1 }); draw(); }
   draw(0, 0);
   // première image : une erreur de la carte graphique ou une image vide = la 3D ne marche pas ici
   const err = gl.getError();
@@ -1453,5 +1466,42 @@ function mountOn(gl, canvas, body, move0, colors, { glow = [], floor = [0.045, 0
   return {
     draw, reset,
     destroy() { dead = true; canvas.removeEventListener("webglcontextlost", lost); gl.getExtension("WEBGL_lose_context")?.loseContext(); },
+  };
+}
+
+// Plusieurs démos dans un seul contexte WebGL (vignettes : l'iPhone n'en garde que quelques-uns à la fois). Le canevas
+// reste hors de la page ; draw(scène, p, act, w, h) dessine une démo dans son coin bas gauche et renvoie la zone à
+// copier (drawImage) dans le canevas de la vignette. scene(move, colors, opts) prépare une démo (options de
+// mountDemo3D : glow, floor, id, camera). La première image est vérifiée (erreur, contexte perdu, image vide : l'erreur
+// dit pourquoi, comme mountDemo3D) ; onLost : le contexte s'est perdu en route.
+export function demoAtlas(body, { api, onLost } = {}) {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 128;
+  const gl = glContext(canvas, api, { preserveDrawingBuffer: true }); // relu par drawImage après chaque démo
+  let G = null, dead = false, checked = false;
+  const kill = () => { dead = true; gl.getExtension("WEBGL_lose_context")?.loseContext(); };
+  try { G = gpuOf(gl, body); }
+  catch (e) { const lostNow = gl.isContextLost?.(); kill(); throw e?.code ? e : Object.assign(e instanceof Error ? e : new Error(String(e)), { code: lostNow ? "lost" : "js" }); }
+  canvas.addEventListener("webglcontextlost", e => { e.preventDefault?.(); if (dead) return; dead = true; onLost?.(); });
+  const gl2 = typeof WebGL2RenderingContext !== "undefined" && gl instanceof WebGL2RenderingContext;
+  return {
+    canvas, api: gl2 ? "webgl2" : "webgl",
+    scene: (move, colors, opts) => sceneOf(G, move, colors, opts),
+    draw(S, p, act, w, h) {
+      if (dead || !w || !h) return null;
+      if (canvas.width < w || canvas.height < h) { canvas.width = Math.max(canvas.width, w); canvas.height = Math.max(canvas.height, h); }
+      gl.viewport(0, 0, w, h);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      S.draw(p, act, w, h);
+      if (!checked) {
+        checked = true;
+        const err = gl.getError();
+        if (gl.isContextLost?.()) { kill(); throw glError("lost", "contexte WebGL perdu"); }
+        if (err) { kill(); throw glError("gpu", `WebGL : erreur ${err} au premier dessin`); }
+        if (!glDrew(gl, w, h)) { kill(); throw glError("blank", "le premier dessin est vide"); }
+      }
+      return [0, canvas.height - h, w, h];
+    },
+    destroy: kill,
   };
 }

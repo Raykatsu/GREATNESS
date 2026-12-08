@@ -39,11 +39,11 @@ export function pos4(body) {
 // (rien ne s'est dessiné), « load » (fichier du corps introuvable, hors ligne)
 export const glError = (code, msg) => Object.assign(new Error(msg), { code });
 // Contexte WebGL 2, sinon WebGL 1 (api en impose un) ; un contexte déjà perdu est refusé (l'appelant réessaie sur un
-// canevas neuf : un canevas garde son contexte, même perdu)
-export function glContext(canvas, api) {
+// canevas neuf : un canevas garde son contexte, même perdu). more : options en plus (preserveDrawingBuffer…)
+export function glContext(canvas, api, more = {}) {
   let gl = null;
   for (const kind of api ? [api] : ["webgl2", "webgl"]) {
-    try { gl = canvas.getContext(kind, { antialias: true, alpha: true, premultipliedAlpha: true }); } catch { gl = null; }
+    try { gl = canvas.getContext(kind, { antialias: true, alpha: true, premultipliedAlpha: true, ...more }); } catch { gl = null; }
     if (gl) break;
   }
   if (!gl) throw glError("nogl", "WebGL indisponible");
@@ -68,9 +68,9 @@ export function glProgram(gl, vs, fs, attrs = []) {
   if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw fail("programme", gl.getProgramInfoLog(p));
   return p;
 }
-// Le dessin a-t-il marqué l'image ? (une ligne et une colonne au centre ; un rendu raté reste transparent)
-export function glDrew(gl) {
-  const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
+// Le dessin a-t-il marqué l'image ? (une ligne et une colonne au centre ; un rendu raté reste transparent). w, h : la
+// zone dessinée, en bas à gauche (toute l'image sinon)
+export function glDrew(gl, w = gl.drawingBufferWidth, h = gl.drawingBufferHeight) {
   if (!w || !h) return true; // canevas sans taille : on ne peut pas savoir
   const row = new Uint8Array(w * 4), col = new Uint8Array(h * 4);
   gl.readPixels(0, h >> 1, w, 1, gl.RGBA, gl.UNSIGNED_BYTE, row);
