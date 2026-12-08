@@ -1,5 +1,6 @@
 // La démo 3D dans le moteur de Safari (WebKit, celui de l'iPhone), sur Mac et sur Linux : le corps anatomique doit
-// s'afficher pour chaque démo essayée, en WebGL 2 comme en WebGL 1, et la feuille de démo doit passer en 3D. Si la 3D
+// s'afficher pour chaque démo essayée, en WebGL 2 comme en WebGL 1, la feuille de démo doit passer en 3D, et les petites
+// démos (vignettes) aussi. Si la 3D
 // échoue, le test échoue avec la cause exacte (celle que l'app affiche sous le dessin). Sans WebGL du tout (machine de
 // test sans carte graphique), le test est passé. Lancé par « npm run test:webkit » (GitHub).
 import test from "node:test";
@@ -77,6 +78,27 @@ test("WebKit (Safari) : les démos s'affichent en 3D", { timeout: 300000 }, asyn
       assert.equal(await page.$eval(".demo-3d", c => getComputedStyle(c).display), "block");
       assert.equal(await page.$eval(".demo-anim", e => getComputedStyle(e).visibility), "hidden");
     }
+
+    // 3. les petites démos (mur des records, minuteur) passent en 3D, toutes dans un seul contexte, et sont dessinées
+    const thumbs = await page.evaluate(async () => {
+      document.querySelectorAll(".sheet-wrap").forEach(n => n.remove());
+      const { animSvg, mountAnims } = await import("/js/anim.js");
+      const box = document.createElement("div");
+      box.innerHTML = ["bench", "squat", "pullup"].map(id => animSvg(id, "rw-anim")).join("");
+      document.body.appendChild(box);
+      mountAnims(box);
+      for (let i = 0; i < 150 && box.querySelectorAll("canvas.anim3d").length < 3; i++) await new Promise(r => setTimeout(r, 100));
+      await new Promise(r => setTimeout(r, 300));
+      return [...box.querySelectorAll("canvas.anim3d")].map(c => {
+        const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+        let n = 0;
+        for (let i = 3; i < d.length; i += 4) if (d[i]) n++;
+        return { id: c.dataset.anim, size: `${c.width}x${c.height}`, filled: n / (d.length / 4) };
+      });
+    });
+    console.log(`vignettes 3D : ${thumbs.map(t => `${t.id} ${t.size} ${(t.filled * 100).toFixed(0)} %`).join(" · ")}`);
+    assert.equal(thumbs.length, 3, `les petites démos passent en 3D${logs.length ? ` (${logs.slice(-3).join(" ; ")})` : ""}`);
+    for (const t of thumbs) assert.ok(t.filled > 0.03, `vignette ${t.id} dessinée (${(t.filled * 100).toFixed(1)} %)`);
     assert.deepEqual(errors, []);
   } finally { await browser.close(); await srv.close(); }
 });
