@@ -2700,7 +2700,13 @@ button.mb:active { opacity: .6; }
 .pk-demo { width: 32px; height: 32px; flex: none; border-radius: 10px; display: grid; place-items: center; background: var(--red-soft); color: var(--accent-ink); }
 .pk-demo svg { width: 13px; height: 13px; }
 .demo-stage { position: relative; margin: 2px -4px 0; border-radius: var(--r-md); background: radial-gradient(circle at 50% 40%, rgba(var(--accent-rgb), .12), transparent 70%), var(--bg-2); border: 1px solid var(--line); overflow: hidden; }
-.demo-anim { display: block; width: 100%; height: auto; aspect-ratio: 1.12; max-height: 40vh; margin: 0 auto; }
+/* le dessin et la 3D occupent la même boîte : la 3D se pose par-dessus, sans décaler la page */
+.demo-box { position: relative; }
+.demo-anim { display: block; width: 100%; height: auto; aspect-ratio: 0.95; max-height: 50vh; margin: 0 auto; }
+/* le dessin disparaît d'un coup sous la 3D (fond transparent) : sans transition, même celle de 0,01 ms que la règle
+   « mouvements réduits » met partout et qui le laissait visible une image de plus */
+.demo-stage .demo-anim { transition: none; }
+.demo-stage.is-3d .demo-anim { visibility: hidden; }
 .demo-view { position: absolute; top: 10px; left: 10px; padding: 3px 9px; border-radius: 99px; background: rgba(0, 0, 0, .38); color: #fff; font-size: 12.5px; font-weight: 650; letter-spacing: .01em; }
 .demo-mus { display: grid; grid-template-columns: minmax(0, 150px) minmax(0, 1fr); gap: 12px; align-items: center; margin-top: 10px; padding: 10px 12px; border-radius: var(--r-md); background: var(--card-2); }
 .demo-mus .body-map { max-width: 150px; }
@@ -2717,17 +2723,24 @@ button.mb:active { opacity: .6; }
 .demo-ctrl { display: grid; grid-template-columns: 42px minmax(0, 1fr) 42px; gap: 10px; align-items: center; margin-top: 10px; }
 .demo-ctrl:has(.dm-3dt[hidden]) { grid-template-columns: 42px minmax(0, 1fr); }
 .dm-3dt.on { background: var(--red); color: var(--on-accent); border-color: transparent; }
-/* démo en 3D : le corps anatomique (js/demo3d.js) à la place du dessin, un peu plus haut */
-.demo-3d { display: block; width: 100%; aspect-ratio: 0.95; max-height: 50vh; touch-action: none; cursor: grab; }
+/* démo en 3D : le corps anatomique (js/demo3d.js) à la place du dessin */
+.demo-3d { position: absolute; inset: 0; display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+.demo-3d[hidden] { display: none; }
 .demo-3d:active { cursor: grabbing; }
 .demo-stage.is-3d { background: radial-gradient(circle at 50% 38%, rgba(var(--accent-rgb), .1), transparent 68%), var(--bg-2); }
 .demo-hint { position: absolute; top: 10px; right: 10px; display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 99px;
   background: rgba(0, 0, 0, .38); color: #fff; font-size: 12.5px; font-weight: 650; pointer-events: none; animation: hintOut 0.6s 3.2s var(--ease-out) forwards; }
 .demo-hint svg { width: 13px; height: 13px; }
 @keyframes hintOut { to { opacity: 0; } }
-.demo-load { position: absolute; top: 10px; right: 10px; width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50%; background: rgba(0, 0, 0, .38); }
+.demo-load { position: absolute; top: 10px; right: 10px; height: 26px; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px 0 7px; border-radius: 99px;
+  background: rgba(0, 0, 0, .5); color: #fff; font-size: 12.5px; font-weight: 700; }
 .demo-load .spinner { width: 14px; height: 14px; }
-.demo-hint[hidden], .demo-load[hidden] { display: none; }
+.demo-hint[hidden], .demo-load[hidden], .demo-fail[hidden] { display: none; }
+/* la 3D n'a pas pu s'afficher : la cause, et de quoi réessayer (le dessin continue au-dessus) */
+.demo-fail { display: flex; align-items: center; gap: 10px; margin: 0 10px 8px; padding: 9px 10px 9px 12px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); }
+.demo-fail p { flex: 1; min-width: 0; margin: 0; font-size: 13px; line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
+.demo-fail b { color: var(--text); }
+.demo-fail .btn { flex: none; }
 @media (prefers-reduced-motion: reduce) { .demo-hint { animation: none; } }
 .demo-ctrl .icon-btn svg { width: 17px; height: 17px; }
 .demo-h { margin: var(--s-4) 0 6px; font-size: var(--fs-md); }

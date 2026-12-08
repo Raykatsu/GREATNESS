@@ -11,7 +11,7 @@
 // de leur rôle (comme la planche) et l'agoniste s'allume pendant l'effort.
 // Le calcul de la pose (lift, retarget, gearOf) est pur et testé dans Node ; mountDemo3D dessine en WebGL.
 import { solve, sample, solveFront, sampleFront, at as at2d, L, FLOOR, FSTAND } from "./body.js";
-import { mul, perspective, lookAt, orbitEye } from "./body3d.js";
+import { mul, perspective, lookAt, orbitEye, glContext, glProgram, glDrew, glError, pos4 } from "./body3d.js";
 
 export const SCALE = 0.0203; // mètres par unité du dessin (cuisse et jambe du modèle / du dessin)
 const RAD = Math.PI / 180;
@@ -738,32 +738,41 @@ const NEUTRAL = new Set(["hammer", "farmer", "db_lunge", "walking_lunge", "db_rd
   "bulgarian", "step_up", "dips", "db_fly", "lateral", "front_raise", "close_pulldown", "cable_row", "machine_row", "chest_row", "tbar_row"]);
 export const gripOf = id => (UNDER.has(id) ? "under" : NEUTRAL.has(id) ? "neutral" : "over");
 
+// Le squelette préparé d'un corps (os, mains, doigts serrés déjà calculés) : gardé d'une démo à l'autre
+const RIGS = new WeakMap();
+export const rigOf = body => { let R = RIGS.get(body); if (!R) RIGS.set(body, (R = prepRig(body))); return R; };
+
 // Démarre la démo 3D dans un canevas. colors : une couleur par groupe (colorTable de body3d.js) ; glow : groupes qui
 // s'allument à l'effort ; floor : couleur du sol (linéaire) ; id : l'exercice (pour la prise). Renvoie { draw(p, act), reset(), destroy() }.
 // camera (essais, captures) : { target: [x, y, z] ou "hand" (main droite), dist, yaw, pitch } remplace le cadrage.
-export function mountDemo3D(canvas, body, move0, colors, { glow = [], floor = [0.045, 0.05, 0.065], onReady, id, camera } = {}) {
+// api impose WebGL 1 ou 2 ; onLost : le contexte s'est perdu en route (la démo est à remonter sur un canevas neuf).
+// Si la 3D ne peut pas s'afficher, l'erreur dit pourquoi (code : nogl, lost, gpu, blank, load ; js = bug de calcul).
+export function mountDemo3D(canvas, body, move0, colors, opts = {}) {
+  const gl = glContext(canvas, opts.api);
+  try { return mountOn(gl, canvas, body, move0, colors, opts); }
+  catch (e) {
+    const lostNow = gl.isContextLost?.();
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    if (e?.code) throw e;
+    throw Object.assign(e instanceof Error ? e : new Error(String(e)), { code: lostNow ? "lost" : "js" }); // bug de calcul : à corriger
+  }
+}
+function mountOn(gl, canvas, body, move0, colors, { glow = [], floor = [0.045, 0.05, 0.065], onReady, onLost, id, camera } = {}) {
   const move = { ...move0, grip: move0.grip || gripOf(id) };
-  const gl = canvas.getContext("webgl2", { antialias: true }) || canvas.getContext("webgl", { antialias: true });
-  if (!gl) throw new Error("WebGL indisponible");
-  if (!(gl instanceof (window.WebGL2RenderingContext || Object)) && !gl.getExtension("OES_element_index_uint")) throw new Error("WebGL : index 32 bits indisponibles");
-  if (!body.skin || !body.rig) throw new Error("Corps 3D sans squelette");
-  const R0 = prepRig(body), NC = body.parts.length, NT = R0.nb + (R0.hands ? 24 : 0);
+  if (!body.skin || !body.rig) throw glError("load", "Corps 3D sans squelette");
+  const R0 = rigOf(body), NC = body.parts.length, NT = R0.nb + (R0.hands ? 24 : 0);
   // place des données du corps dans la carte graphique (au moins 128 vecteurs partout ; on reste en dessous)
-  const need = 4 + 2 + R0.nb + NT + 4 + NC;
-  if (gl.getParameter(gl.MAX_VERTEX_UNIFORM_VECTORS) < need) throw new Error("WebGL : pas assez de place pour le squelette");
-  const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
-  const fsh = sh(gl.FRAGMENT_SHADER, FS);
+  const need = 4 + 2 + R0.nb + NT + 4 + NC, room = gl.getParameter(gl.MAX_VERTEX_UNIFORM_VECTORS);
+  if (room == null || gl.isContextLost?.()) throw glError("lost", "contexte WebGL perdu");
+  if (room < need) throw glError("gpu", `WebGL : ${room} vecteurs pour ${need}`);
   const program = vs => {
-    const p = gl.createProgram();
-    gl.attachShader(p, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(p, fsh);
-    gl.bindAttribLocation(p, 0, "aPos"); gl.bindAttribLocation(p, 1, "aNor"); gl.bindAttribLocation(p, 2, "aSkin");
-    gl.linkProgram(p);
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+    const p = glProgram(gl, vs, FS, ["aPos", "aNor", "aSkin"]);
     const u = {}; return { p, U: n => (u[n] ??= gl.getUniformLocation(p, n)) };
   };
   const bodyP = program(bodyVS(R0.nb, NT, Math.max(0, R0.frow), NC)), gearP = program(gearVS);
   const buf = (target, data) => { const b = gl.createBuffer(); gl.bindBuffer(target, b); gl.bufferData(target, data, gl.STATIC_DRAW); return b; };
-  const bodyB = { pos: buf(gl.ARRAY_BUFFER, body.pos), nor: buf(gl.ARRAY_BUFFER, body.nor), skin: buf(gl.ARRAY_BUFFER, body.skin), idx: buf(gl.ELEMENT_ARRAY_BUFFER, body.idx) };
+  // positions sur 8 octets (alignées pour Metal), normales + groupe et os sur 4
+  const bodyB = { pos: buf(gl.ARRAY_BUFFER, pos4(body)), nor: buf(gl.ARRAY_BUFFER, body.nor), skin: buf(gl.ARRAY_BUFFER, body.skin), idx: buf(gl.ELEMENT_ARRAY_BUFFER, body.idx) };
   const meshes = Object.fromEntries(Object.entries({ cyl: cylinderMesh(), box: boxMesh() }).map(([k, m]) => [k, { pos: buf(gl.ARRAY_BUFFER, m.pos), nor: buf(gl.ARRAY_BUFFER, m.nor), idx: buf(gl.ELEMENT_ARRAY_BUFFER, m.idx), n: m.idx.length }]));
   const lo = body.lo, span = body.hi.map((h, i) => h - lo[i]);
   gl.useProgram(bodyP.p);
@@ -829,7 +838,7 @@ export function mountDemo3D(canvas, body, move0, colors, { glow = [], floor = [0
     gl.uniform4fv(bodyP.U("uCol[0]"), col);
     gl.uniformMatrix4fv(bodyP.U("uMVP"), false, mvp);
     lights(bodyP, eye, dirL);
-    gl.bindBuffer(gl.ARRAY_BUFFER, bodyB.pos); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.SHORT, false, 6, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, bodyB.pos); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.SHORT, false, 8, 0);
     gl.bindBuffer(gl.ARRAY_BUFFER, bodyB.nor); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.BYTE, false, 4, 0);
     gl.bindBuffer(gl.ARRAY_BUFFER, bodyB.skin); gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, false, 4, 0);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, bodyB.idx);
@@ -884,9 +893,19 @@ export function mountDemo3D(canvas, body, move0, colors, { glow = [], floor = [0
   canvas.addEventListener("wheel", e => { e.preventDefault(); cam.zoom = Math.max(0.45, Math.min(1.8, cam.zoom * (1 + Math.sign(e.deltaY) * 0.1))); draw(); }, { passive: false });
   function reset() { Object.assign(cam, { yaw: yaw0, pitch: pitch0, zoom: 1 }); draw(); }
   draw(0, 0);
+  // première image : une erreur de la carte graphique ou une image vide = la 3D ne marche pas ici
+  const err = gl.getError();
+  if (gl.isContextLost?.()) throw glError("lost", "contexte WebGL perdu");
+  if (err) throw glError("gpu", `WebGL : erreur ${err} au premier dessin`);
+  if (!glDrew(gl)) throw glError("blank", "le premier dessin est vide");
+  // contexte perdu en route (application en arrière-plan, mémoire graphique reprise) : l'appelant remonte la démo.
+  // Écouté seulement une fois la démo montée : le contexte d'un essai raté, rendu à la carte graphique, ne doit pas
+  // démonter l'essai suivant qui, lui, a marché.
+  const lost = e => { e.preventDefault?.(); if (dead) return; dead = true; onLost?.(); };
+  canvas.addEventListener("webglcontextlost", lost);
   onReady?.();
   return {
     draw, reset,
-    destroy() { dead = true; gl.getExtension("WEBGL_lose_context")?.loseContext(); },
+    destroy() { dead = true; canvas.removeEventListener("webglcontextlost", lost); gl.getExtension("WEBGL_lose_context")?.loseContext(); },
   };
 }

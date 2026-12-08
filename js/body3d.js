@@ -22,9 +22,62 @@ export function decodeBody(buf, meta) {
 }
 let loading = null;
 export const loadBody = () => (loading ||= Promise.all([
-  fetch(`${ANAT_DIR}body.json`).then(r => { if (!r.ok) throw new Error("body.json"); return r.json(); }),
-  fetch(`${ANAT_DIR}body.bin`).then(r => { if (!r.ok) throw new Error("body.bin"); return r.arrayBuffer(); }),
-]).then(([meta, buf]) => decodeBody(buf, meta)).catch(e => { loading = null; throw e; }));
+  fetch(`${ANAT_DIR}body.json`).then(r => { if (!r.ok) throw new Error(`body.json (HTTP ${r.status})`); return r.json(); }),
+  fetch(`${ANAT_DIR}body.bin`).then(r => { if (!r.ok) throw new Error(`body.bin (HTTP ${r.status})`); return r.arrayBuffer(); }),
+]).then(([meta, buf]) => decodeBody(buf, meta)).catch(e => { loading = null; throw glError("load", String(e?.message || e)); }));
+// Positions alignées sur 4 octets (x, y, z, 0) : les iPhone (Metal) lisent mal les sommets de 6 octets. Calculé une fois.
+export function pos4(body) {
+  if (body.pos4) return body.pos4;
+  const p = body.pos, o = new Int16Array((p.length / 3) * 4);
+  for (let i = 0, j = 0; i < p.length; i += 3, j += 4) { o[j] = p[i]; o[j + 1] = p[i + 1]; o[j + 2] = p[i + 2]; }
+  return (body.pos4 = o);
+}
+
+/* ---------- WebGL sans surprise (iPhone compris) ---------- */
+// Une panne avec sa cause, pour l'expliquer et réessayer : « nogl » (WebGL coupé ou absent), « lost » (contexte perdu :
+// application en arrière-plan, trop de vues 3D ouvertes), « gpu » (la carte graphique refuse le programme), « blank »
+// (rien ne s'est dessiné), « load » (fichier du corps introuvable, hors ligne)
+export const glError = (code, msg) => Object.assign(new Error(msg), { code });
+// Contexte WebGL 2, sinon WebGL 1 (api en impose un) ; un contexte déjà perdu est refusé (l'appelant réessaie sur un
+// canevas neuf : un canevas garde son contexte, même perdu)
+export function glContext(canvas, api) {
+  let gl = null;
+  for (const kind of api ? [api] : ["webgl2", "webgl"]) {
+    try { gl = canvas.getContext(kind, { antialias: true, alpha: true, premultipliedAlpha: true }); } catch { gl = null; }
+    if (gl) break;
+  }
+  if (!gl) throw glError("nogl", "WebGL indisponible");
+  if (gl.isContextLost?.()) throw glError("lost", "contexte WebGL perdu");
+  const gl2 = typeof WebGL2RenderingContext !== "undefined" && gl instanceof WebGL2RenderingContext;
+  if (!gl2 && !gl.getExtension("OES_element_index_uint")) throw glError("gpu", "WebGL : index 32 bits indisponibles");
+  return gl;
+}
+// Programme (sommets + pixels) ; l'erreur dit ce que la carte graphique a refusé, ou que le contexte s'est perdu
+export function glProgram(gl, vs, fs, attrs = []) {
+  const fail = (what, log) => (gl.isContextLost?.() ? glError("lost", "contexte WebGL perdu") : glError("gpu", `${what} : ${String(log || "?").trim().slice(0, 180)}`));
+  const sh = (type, src) => {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw fail(type === gl.VERTEX_SHADER ? "sommets" : "pixels", gl.getShaderInfoLog(s));
+    return s;
+  };
+  const p = gl.createProgram();
+  gl.attachShader(p, typeof vs === "string" ? sh(gl.VERTEX_SHADER, vs) : vs); gl.attachShader(p, typeof fs === "string" ? sh(gl.FRAGMENT_SHADER, fs) : fs);
+  attrs.forEach((a, i) => gl.bindAttribLocation(p, i, a));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw fail("programme", gl.getProgramInfoLog(p));
+  return p;
+}
+// Le dessin a-t-il marqué l'image ? (une ligne et une colonne au centre ; un rendu raté reste transparent)
+export function glDrew(gl) {
+  const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
+  if (!w || !h) return true; // canevas sans taille : on ne peut pas savoir
+  const row = new Uint8Array(w * 4), col = new Uint8Array(h * 4);
+  gl.readPixels(0, h >> 1, w, 1, gl.RGBA, gl.UNSIGNED_BYTE, row);
+  gl.readPixels(w >> 1, 0, 1, h, gl.RGBA, gl.UNSIGNED_BYTE, col);
+  for (const a of [row, col]) for (let i = 3; i < a.length; i += 4) if (a[i]) return true;
+  return false;
+}
 
 /* ---------- Couleurs ---------- */
 // Couleurs du thème (variables CSS de la légende), en linéaire pour l'éclairage
@@ -63,14 +116,14 @@ export function orbitEye(target, yaw, pitch, dist) {
 }
 
 /* ---------- WebGL ---------- */
-const VS = `attribute vec3 aPos; attribute vec3 aNor; attribute float aPart;
+const VS = `attribute vec3 aPos; attribute vec4 aNor;
 uniform mat4 uMVP; uniform vec3 uLo; uniform vec3 uSpan; uniform vec3 uCol[20];
 varying vec3 vN; varying vec3 vC; varying vec3 vW; varying float vPart;
 void main() {
   vec3 p = uLo + (aPos + 32768.0) / 65535.0 * uSpan;
   vec3 w = vec3(p.x, p.z, -p.y);
   vN = vec3(aNor.x, aNor.z, -aNor.y) / 127.0;
-  vC = uCol[int(aPart + 0.5)]; vW = w; vPart = aPart;
+  vC = uCol[int(aNor.w + 0.5)]; vW = w; vPart = aNor.w;
   gl_Position = uMVP * vec4(w, 1.0);
 }`;
 const FS = `precision mediump float;
@@ -89,29 +142,15 @@ void main() {
   gl_FragColor = vec4(pow(c, vec3(0.4545)), 1.0);
 }`;
 
-function program(gl) {
-  const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
-  const p = gl.createProgram();
-  gl.attachShader(p, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, FS));
-  gl.bindAttribLocation(p, 0, "aPos");
-  gl.linkProgram(p);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
-  return p;
-}
-
 // Démarre la vue dans un canevas. Renvoie { setColors, view, destroy } ; onPick(nom de groupe ou null).
 function mount(canvas, body, colors, { onPick, onReady } = {}) {
-  const gl = canvas.getContext("webgl2", { antialias: true }) || canvas.getContext("webgl", { antialias: true });
-  if (!gl) throw new Error("WebGL indisponible");
-  if (!(gl instanceof (window.WebGL2RenderingContext || Object)) && !gl.getExtension("OES_element_index_uint")) throw new Error("WebGL : index 32 bits indisponibles");
-  const prog = program(gl);
+  const gl = glContext(canvas);
+  const prog = glProgram(gl, VS, FS, ["aPos", "aNor"]);
   gl.useProgram(prog);
   const buf = (target, data) => { const b = gl.createBuffer(); gl.bindBuffer(target, b); gl.bufferData(target, data, gl.STATIC_DRAW); return b; };
-  const pb = buf(gl.ARRAY_BUFFER, body.pos), nb = buf(gl.ARRAY_BUFFER, body.nor), ib = buf(gl.ELEMENT_ARRAY_BUFFER, body.idx);
-  const aPos = gl.getAttribLocation(prog, "aPos"), aNor = gl.getAttribLocation(prog, "aNor"), aPart = gl.getAttribLocation(prog, "aPart");
-  gl.bindBuffer(gl.ARRAY_BUFFER, pb); gl.enableVertexAttribArray(aPos); gl.vertexAttribPointer(aPos, 3, gl.SHORT, false, 6, 0);
-  gl.bindBuffer(gl.ARRAY_BUFFER, nb); gl.enableVertexAttribArray(aNor); gl.vertexAttribPointer(aNor, 3, gl.BYTE, false, 4, 0);
-  gl.enableVertexAttribArray(aPart); gl.vertexAttribPointer(aPart, 1, gl.BYTE, false, 4, 3);
+  const pb = buf(gl.ARRAY_BUFFER, pos4(body)), nb = buf(gl.ARRAY_BUFFER, body.nor), ib = buf(gl.ELEMENT_ARRAY_BUFFER, body.idx);
+  gl.bindBuffer(gl.ARRAY_BUFFER, pb); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.SHORT, false, 8, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, nb); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.BYTE, false, 4, 0);
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
   const U = n => gl.getUniformLocation(prog, n);
   const lo = body.lo, span = body.hi.map((h, i) => h - lo[i]);
