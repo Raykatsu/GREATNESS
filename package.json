@@ -5,7 +5,8 @@
   "description": "App d'entraînement avec un coach animé (37 personnages originaux)",
   "scripts": {
     "test": "node --experimental-strip-types --no-warnings --test \"tests/**/*.test.mjs\"",
-    "test:browser": "node --test --test-concurrency=1 \"tests/browser/*.browser.mjs\""
+    "test:browser": "node --test --test-concurrency=1 \"tests/browser/*.browser.mjs\"",
+    "test:webkit": "node --test --test-concurrency=1 \"tests/webkit/*.webkit.mjs\""
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.5.8",

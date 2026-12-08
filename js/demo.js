@@ -9,6 +9,7 @@ import { roles, roleClass, activation } from "./biomech.js";
 import { mistakesOf } from "./kinesio.js";
 import { exerciseFiche, mistakesHtml } from "./kinesio-ui.js";
 import { camFor, openCam } from "./cam.js";
+import { reportIssue } from "./errors.js";
 import { $, $$, esc, I, sheet } from "./ui.js";
 
 // Pour chaque type de mouvement (les erreurs fréquentes et leur conséquence : js/kinesio.js). Le mouvement va de la
@@ -57,11 +58,14 @@ const videoFor = ex => !["cardio", "stretch"].includes(patternOf(ex.id)) && ex.m
 export const demoBtn = (id, cls = "") => (EXERCISES[id] && !EXERCISES[id].custom
   ? `<button type="button" class="demo-btn ${cls}" data-demo="${esc(id)}" aria-label="Voir la démo : ${esc(EXERCISES[id].name)}">${I.play}<span>Démo</span></button>` : "");
 
-// Un seul écouteur pour tous les boutons Démo de la page (et des feuilles)
+// Un seul écouteur pour tous les boutons Démo de la page (et des feuilles). Dès qu'on pose le doigt sur l'un d'eux,
+// le corps 3D commence à se charger (il est gardé ensuite) : la démo s'ouvre plus vite en 3D.
 let wired = false;
+const warm3d = () => import("./body3d.js").then(m => m.loadBody()).catch(() => { /* la démo réessaiera et dira pourquoi */ });
 export function wireDemos() {
   if (wired || typeof document === "undefined") return;
   wired = true;
+  document.addEventListener("pointerdown", e => { if (e.target.closest?.("[data-demo]")) warm3d(); }, { capture: true, passive: true });
   document.addEventListener("click", e => {
     const b = e.target.closest?.("[data-demo]");
     if (!b) return;
@@ -79,10 +83,12 @@ export function openDemo(id) {
   // étapes : aller (1) et retour (2), ou les phases d'un mouvement en boucle (course, sauts…)
   const steps = move.loop ? (g.steps || [[0, g.go]]).map(([at, t], i) => [String(i), t, at]) : [["go", g.go], ["back", g.back]];
   const sh = sheet(`<div class="demo">
-    <div class="demo-stage"><svg class="demo-anim" role="img" aria-label="Démo animée : ${esc(ex.name)}"></svg>
-      <canvas class="demo-3d" hidden role="img" aria-label="Démo en 3D. Fais glisser pour tourner autour du corps."></canvas>
+    <div class="demo-stage"><div class="demo-box"><svg class="demo-anim" role="img" aria-label="Démo animée : ${esc(ex.name)}"></svg>
+      <canvas class="demo-3d" hidden role="img" aria-label="Démo en 3D. Fais glisser pour tourner autour du corps."></canvas></div>
       ${view ? `<span class="demo-view">${esc(view)}</span>` : ""}<span class="demo-hint" hidden>${I.cube} Fais glisser pour tourner</span>
-      <span class="demo-load" hidden aria-hidden="true"><i class="spinner"></i></span>
+      <span class="demo-load" hidden aria-hidden="true"><i class="spinner"></i>3D</span>
+      <div class="demo-fail" role="status" hidden><p><b>La 3D n'a pas pu s'afficher.</b> <span class="dm-why"></span></p>
+        <button type="button" class="btn btn-soft btn-sm" id="dm-retry">Réessayer</button></div>
       <div class="demo-phase" aria-live="polite"></div></div>
     <div class="demo-ctrl"><button class="icon-btn" id="dm-play" aria-label="Pause">${PAUSE}</button>
       <div class="seg" id="dm-speed" style="--n:2"><button data-s="0.5">Ralenti</button><button data-s="1" class="on">Normal</button></div>
@@ -112,7 +118,8 @@ export function openDemo(id) {
     ${ex.alts?.length ? `<p class="small muted mt">Variante plus simple ou sans le matériel : ${ex.alts.filter(a => EXERCISES[a]).map(a => `<button class="link" data-demo="${esc(a)}">${esc(EXERCISES[a].name)}</button>`).join(", ")}.</p>` : ""}
     <p class="xs muted mt">Commence léger : la technique d'abord, la charge ensuite.</p>
   </div>`, { z: 85, onClose: () => { closed = true; cancelAnimationFrame(raf); v3?.destroy(); } });
-  const svgEl = $(".demo-anim", sh.el), phase = $(".demo-phase", sh.el), stage = $(".demo-stage", sh.el), cv = $(".demo-3d", sh.el);
+  const svgEl = $(".demo-anim", sh.el), phase = $(".demo-phase", sh.el), stage = $(".demo-stage", sh.el);
+  let cv = $(".demo-3d", sh.el);
   const draw = figure(svgEl, move, { big: true });
   // Contraction en direct : le muscle agoniste s'illumine à l'effort, se relâche au retour.
   let agonEls = null;
@@ -123,33 +130,60 @@ export function openDemo(id) {
     const o = (0.5 + 0.5 * act).toFixed(2);
     for (const el of agonEls) el.style.opacity = o;
   };
-  // Le corps anatomique en 3D fait le mouvement (js/demo3d.js) : chargé à l'ouverture, le dessin joue en attendant.
-  // Réglage gardé sur l'appareil (bouton cube) ; sans WebGL ou en économie de données, le dessin reste.
-  let v3 = null, want3d = demo3dOn();
+  // Le corps anatomique en 3D fait le mouvement (js/demo3d.js) : toujours proposé d'abord, chargé à l'ouverture (le
+  // dessin joue en attendant, à la même place). Le bouton cube repasse au dessin, pour cette démo seulement. Si la 3D ne
+  // peut pas s'afficher (WebGL coupé, puce graphique qui refuse, contexte perdu…), on réessaie en WebGL 1 sur un canevas
+  // neuf ; sinon le dessin reste, la cause s'affiche avec « Réessayer », et la panne est signalée pour être corrigée.
+  let v3 = null, want3d = true, busy = false, relost = 0;
+  const failBox = $(".demo-fail", sh.el), load = $(".demo-load", sh.el);
   const set3dBtn = () => { const b = $("#dm-3dt", sh.el); b.setAttribute("aria-pressed", String(!!(want3d && v3))); b.classList.toggle("on", !!(want3d && v3)); };
   const show3d = on => {
-    const live = on && v3;
-    cv.hidden = !live; svgEl.style.display = live ? "none" : ""; // (un <svg> n'a pas de propriété hidden)
-    stage.classList.toggle("is-3d", !!live);
+    const live = !!(on && v3);
+    cv.hidden = !live; stage.classList.toggle("is-3d", live); // le dessin garde sa place sous la 3D (pas de saut)
     $(".demo-hint", sh.el).hidden = !live;
     set3dBtn();
   };
+  const fail = err => {
+    v3 = null; show3d(false);
+    if (closed) return;
+    $(".dm-why", sh.el).textContent = why3d(err);
+    failBox.hidden = false;
+    if (err?.code !== "load") reportIssue("Démo 3D", err); // hors ligne : rien à corriger de notre côté
+  };
+  // contexte perdu en route (application passée en arrière-plan, mémoire graphique reprise) : on remonte la démo
+  const lost = () => {
+    v3 = null; show3d(false);
+    if (closed || !want3d) return;
+    if (relost++ < 2) setTimeout(start3d, 300);
+    else fail(Object.assign(new Error("contexte WebGL perdu"), { code: "lost" }));
+  };
   const start3d = () => {
-    if (v3 || !want3d) return show3d(want3d);
-    const load = $(".demo-load", sh.el); load.hidden = false;
+    if (v3) return show3d(true);
+    if (busy || closed) return;
+    busy = true; failBox.hidden = true; load.hidden = false;
     Promise.all([import("./body3d.js"), import("./demo3d.js")])
+      .catch(e => { throw Object.assign(e instanceof Error ? e : new Error(String(e)), { code: "load" }); })
       .then(([b3, d3]) => b3.loadBody().then(body => {
         if (closed || !want3d) return;
         const css = v => getComputedStyle(document.documentElement).getPropertyValue(v);
         const pm = new Set(mus.p || []), sm = new Set(mus.s || []);
         const cls = R ? roleClass(R) : m => (pm.has(m) ? "mus p" : sm.has(m) ? "mus s" : "mz");
-        cv.hidden = false; // le canevas doit avoir sa taille avant le premier dessin
-        v3 = d3.mountDemo3D(cv, body, move, b3.colorTable(body.parts, cls, css), { glow: R ? R.agonist : [...pm], floor: b3.hexToLinear(css("--card-3")), id });
+        const colors = b3.colorTable(body.parts, cls, css), opts = { glow: R ? R.agonist : [...pm], floor: b3.hexToLinear(css("--card-3")), id };
+        let err = null;
+        // WebGL 2 (ou 1 s'il n'y a que lui), puis WebGL 1 : chaque essai sur un canevas neuf (un canevas garde son contexte,
+        // même perdu), visible pour avoir sa taille avant le premier dessin. Une perte ne compte que pour la démo affichée.
+        for (const api of [undefined, "webgl"]) {
+          const c = cv.cloneNode(false); cv.replaceWith(c); cv = c; cv.hidden = false;
+          let mine = null;
+          try { v3 = mine = d3.mountDemo3D(cv, body, move, colors, { ...opts, api, onLost: () => { if (mine && v3 === mine) lost(); } }); break; }
+          catch (e) { err = e; cv.hidden = true; console.warn("Démo 3D :", e); if (["nogl", "load", "js"].includes(e.code)) break; }
+        }
+        if (!v3) throw err;
         show3d(true);
         if (!playing) frame(performance.now());
       }))
-      .catch(err => { console.warn("Démo 3D :", err); want3d = false; show3d(false); $("#dm-3dt", sh.el).hidden = true; })
-      .finally(() => { load.hidden = true; });
+      .catch(fail)
+      .finally(() => { busy = false; load.hidden = true; });
   };
   // un aller-retour en 3,2 s (6,4 s au ralenti) ; une boucle un peu plus lente que dans les vignettes
   const cyc = move.loop ? (move.dur || 1600) * 1.25 : 3200;
@@ -186,10 +220,10 @@ export function openDemo(id) {
   $("#dm-play", sh.el).onclick = () => setPlaying(!playing);
   $("#dm-3dt", sh.el).onclick = () => {
     want3d = !(want3d && v3);
-    try { localStorage.setItem(DEMO3D_KEY, want3d ? "on" : "off"); } catch { /* mode privé */ }
     if (want3d) start3d(); else show3d(false);
     if (!playing) frame(performance.now());
   };
+  $("#dm-retry", sh.el).onclick = () => { want3d = true; relost = 0; start3d(); };
   $$("[data-kin-muscle]", sh.el).forEach(b => b.onclick = () => import("./manual.js").then(m => m.openManual({ muscle: b.dataset.kinMuscle })));
   $("#dm-cam", sh.el)?.addEventListener("click", () => { setPlaying(false); openCam({ ...ex, id }, { practice: true }); });
   // coach vidéo : chargé seulement quand on s'en sert
@@ -214,11 +248,14 @@ export function openDemo(id) {
   start3d();
 }
 
-// Démo en 3D : oui par défaut, sauf réglé autrement sur cet appareil ou en mode « économie de données »
-const DEMO3D_KEY = "greatness.demo3d";
-function demo3dOn() {
-  try { const v = localStorage.getItem(DEMO3D_KEY); if (v) return v === "on"; } catch { /* mode privé */ }
-  return !(typeof navigator !== "undefined" && navigator.connection?.saveData);
-}
+// La cause d'une 3D impossible, en clair, suivie du détail technique (à nous transmettre pour corriger)
+const WHY = {
+  nogl: "WebGL est coupé ou absent sur cet appareil.", lost: "L'appareil a interrompu la 3D (mémoire graphique).",
+  gpu: "La puce graphique refuse ce rendu.", blank: "Le rendu 3D reste vide sur cet appareil.",
+  load: "Le corps 3D n'a pas pu être chargé : vérifie ta connexion.", js: "Erreur de calcul du mouvement.",
+};
+export const why3d = e => `${WHY[e?.code] || "Erreur inattendue."} (${String(e?.message || e || "?").slice(0, 120)})`;
+// Ancien réglage « 3D coupée » gardé sur l'appareil : la 3D est de nouveau proposée d'abord partout
+try { localStorage.removeItem("greatness.demo3d"); } catch { /* mode privé, ou hors navigateur */ }
 
 const PAUSE = `<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6.5" y="5" width="4" height="14" rx="1.2"/><rect x="13.5" y="5" width="4" height="14" rx="1.2"/></svg>`;

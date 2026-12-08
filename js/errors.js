@@ -42,6 +42,13 @@ function report(err, file, line, col) {
   } catch { /* ne jamais planter en signalant un plantage */ }
 }
 
+// Une panne rattrapée par l'app qu'on veut quand même connaître (ex. la démo 3D qui ne s'affiche pas sur un appareil) :
+// signalée comme un plantage, avec sa cause (« Démo 3D: lost: contexte WebGL perdu »)
+export function reportIssue(what, err) {
+  const code = err?.code ? `${err.code}: ` : "";
+  report({ name: what, message: `${code}${String(err?.message || err || "?")}`, stack: err?.stack || "" });
+}
+
 if (typeof window !== "undefined") {
   addEventListener("error", e => report(e.error || e.message, e.filename, e.lineno, e.colno));
   addEventListener("unhandledrejection", e => report(e.reason));

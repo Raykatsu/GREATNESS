@@ -43,30 +43,36 @@ test("corps 3D : ouverture depuis le manuel, muscle touché, retour à ses exerc
   } finally { await app.close(); }
 });
 
-// Démos d'exercice : le corps anatomique fait le mouvement (WebGL), de profil, de face et vu de dessus ; le bouton cube
-// repasse au dessin et revient à la 3D ; sans WebGL, le dessin reste et le bouton disparaît.
+// Démos d'exercice : le corps anatomique fait le mouvement (WebGL), de profil, de face et vu de dessus, à la place exacte
+// du dessin (pas de zone vide) ; le bouton cube repasse au dessin et revient à la 3D ; sans WebGL, le dessin reste avec
+// la cause affichée et « Réessayer », et le canevas ne prend aucune place.
 test("démos en 3D : le corps fait le mouvement, bascule 3D ↔ dessin", { timeout: 180000 }, async () => {
   const app = await openApp();
   const { page, errors } = app;
+  const box = sel => page.$eval(sel, e => { const r = e.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) }; });
   try {
     await signup(page, "demo3d", "1357");
     for (const id of ["squat", "lateral", "db_fly"]) {
       await closeSheets(page);
       await page.evaluate(id => import("/js/demo.js").then(m => m.openDemo(id)), id);
-      await page.waitForSelector(".demo-stage.is-3d, #dm-3dt[hidden]", { timeout: 60000 });
-      if (!(await page.$(".demo-stage.is-3d"))) { // pas de WebGL : le dessin reste
-        assert.ok(await page.$eval(".demo-anim", e => e.style.display !== "none"));
+      await page.waitForSelector(".demo-stage.is-3d, .demo-fail:not([hidden])", { timeout: 60000 });
+      if (!(await page.$(".demo-stage.is-3d"))) { // pas de WebGL : le dessin reste, la cause est dite, rien de vide
+        assert.match(await page.$eval(".demo-fail", e => e.innerText), /WebGL/);
+        assert.equal(await page.$eval(".demo-3d", c => getComputedStyle(c).display), "none");
+        assert.equal(await page.$eval(".demo-anim", e => getComputedStyle(e).visibility), "visible");
         continue;
       }
-      // la 3D remplace le dessin
-      assert.equal(await page.$eval(".demo-anim", e => e.style.display), "none");
+      // la 3D se pose exactement sur le dessin, qui garde sa place (caché dessous)
+      assert.equal(await page.$eval(".demo-anim", e => getComputedStyle(e).visibility), "hidden");
       assert.equal(await page.$eval(".demo-3d", e => e.hidden), false);
+      assert.deepEqual(await box(".demo-3d"), await box(".demo-anim"));
       assert.equal(await page.getAttribute("#dm-3dt", "aria-pressed"), "true");
+      assert.equal(await page.$eval(".demo-fail", e => e.hidden), true);
       // lecture : le corps bouge, puis retour au dessin et à la 3D
       await page.click("#dm-play"); await sleep(700); await page.click("#dm-play");
       await page.click("#dm-3dt");
-      assert.equal(await page.$eval(".demo-anim", e => e.style.display), "");
-      assert.equal(await page.$eval(".demo-3d", e => e.hidden), true);
+      await page.waitForFunction(() => getComputedStyle(document.querySelector(".demo-anim")).visibility === "visible", null, { timeout: 5000 });
+      assert.equal(await page.$eval(".demo-3d", c => getComputedStyle(c).display), "none"); // pas de zone vide sous le dessin
       assert.equal(await page.getAttribute("#dm-3dt", "aria-pressed"), "false");
       await page.click("#dm-3dt");
       await page.waitForSelector(".demo-stage.is-3d");
@@ -74,9 +80,13 @@ test("démos en 3D : le corps fait le mouvement, bascule 3D ↔ dessin", { timeo
       const b = await page.$eval(".demo-3d", c => { const r = c.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
       await page.mouse.move(b.x, b.y); await page.mouse.down(); await page.mouse.move(b.x + 80, b.y + 10, { steps: 6 }); await page.mouse.up();
     }
-    // « Voir en 3D » depuis la démo : le corps 3D s'ouvre par-dessus la démo, pas derrière
+    // la démo suivante repart en 3D même si l'on est passé au dessin (rien n'est gardé : la 3D d'abord, partout)
     await closeSheets(page);
+    await page.evaluate(() => localStorage.setItem("greatness.demo3d", "off")); // ancien réglage : ignoré
     await page.evaluate(() => import("/js/demo.js").then(m => m.openDemo("bench")));
+    await page.waitForSelector(".demo-stage.is-3d, .demo-fail:not([hidden])", { timeout: 60000 });
+    assert.equal(await page.$eval(".demo-load", e => e.hidden), true);
+    // « Voir en 3D » depuis la démo : le corps 3D s'ouvre par-dessus la démo, pas derrière
     await page.waitForSelector("#dm-3d");
     await page.$eval("#dm-3d", b => b.click());
     await page.waitForSelector(".b3d"); await sleep(400);
@@ -85,6 +95,73 @@ test("démos en 3D : le corps fait le mouvement, bascule 3D ↔ dessin", { timeo
       return { body: of(".b3d"), demo: of(".demo") };
     });
     assert.ok(z.body > z.demo, `le corps 3D (${z.body}) passe au-dessus de la démo (${z.demo})`);
+    await closeSheets(page);
+    assert.deepEqual(errors, []);
+  } finally { await app.close(); }
+});
+
+// 3D impossible (WebGL coupé) : le dessin reste, la cause s'affiche avec « Réessayer », la panne est signalée (sans rien
+// de personnel) ; une fois WebGL revenu, « Réessayer » passe en 3D.
+test("démo 3D impossible : cause affichée, Réessayer, panne signalée", { timeout: 180000 }, async () => {
+  const app = await openApp({ online: true });
+  const { page, errors, rpcs } = app;
+  try {
+    await signup(page, "nogl", "1357");
+    await closeSheets(page);
+    const webgl = await page.evaluate(() => !!document.createElement("canvas").getContext("webgl"));
+    await page.evaluate(() => {
+      const real = HTMLCanvasElement.prototype.getContext;
+      window.__realGetContext = real;
+      HTMLCanvasElement.prototype.getContext = function (kind, o) { return /webgl/.test(kind) ? null : real.call(this, kind, o); };
+    });
+    await page.evaluate(() => import("/js/demo.js").then(m => m.openDemo("squat")));
+    await page.waitForSelector(".demo-fail:not([hidden])", { timeout: 60000 });
+    const why = await page.$eval(".demo-fail", e => e.innerText);
+    assert.match(why, /La 3D n'a pas pu s'afficher/);
+    assert.match(why, /WebGL est coupé ou absent/);
+    assert.equal(await page.$eval(".demo-3d", c => getComputedStyle(c).display), "none");
+    assert.equal(await page.$eval(".demo-anim", e => getComputedStyle(e).visibility), "visible");
+    // signalée au journal des plantages : la cause et la version, rien d'autre
+    for (let i = 0; i < 30 && !rpcs.some(r => r.fn === "gt_error_log"); i++) await sleep(100);
+    const sent = rpcs.find(r => r.fn === "gt_error_log");
+    assert.ok(sent, "panne 3D signalée");
+    assert.match(sent.args.p_msg, /^Démo 3D: nogl: WebGL indisponible/);
+    assert.deepEqual(Object.keys(sent.args).sort(), ["p_msg", "p_place", "p_stack", "p_ua", "p_version"]);
+    // WebGL revient : « Réessayer » passe en 3D (si ce navigateur de test a WebGL)
+    await page.evaluate(() => { HTMLCanvasElement.prototype.getContext = window.__realGetContext; });
+    await page.click("#dm-retry");
+    if (webgl) {
+      await page.waitForSelector(".demo-stage.is-3d", { timeout: 60000 });
+      assert.equal(await page.$eval(".demo-fail", e => e.hidden), true);
+    } else await page.waitForSelector(".demo-fail:not([hidden])");
+    await closeSheets(page);
+    assert.deepEqual(errors, []);
+  } finally { await app.close(); }
+});
+
+// WebGL 2 qui rend une image vide (puce graphique capricieuse) : la démo passe en WebGL 1 sur un canevas neuf et y reste ;
+// le contexte de l'essai raté, rendu à la carte graphique, ne démonte pas la démo qui marche.
+test("démo 3D : WebGL 2 vide, WebGL 1 prend le relais et reste affiché", { timeout: 180000 }, async () => {
+  const app = await openApp();
+  const { page, errors } = app;
+  try {
+    await signup(page, "gl1", "1357");
+    await closeSheets(page);
+    const gl1 = await page.evaluate(() => !!document.createElement("canvas").getContext("webgl"));
+    const gl2 = await page.evaluate(() => !!document.createElement("canvas").getContext("webgl2"));
+    if (!gl1 || !gl2) return; // ce navigateur de test n'a pas les deux : rien à vérifier ici
+    await page.evaluate(() => {
+      const rp = WebGL2RenderingContext.prototype.readPixels;
+      WebGL2RenderingContext.prototype.readPixels = function (...a) { rp.apply(this, a); a[6]?.fill?.(0); };
+    });
+    await page.evaluate(() => import("/js/demo.js").then(m => m.openDemo("squat")));
+    await page.waitForSelector(".demo-stage.is-3d, .demo-fail:not([hidden])", { timeout: 60000 });
+    for (let i = 0; i < 15; i++) { // 1,5 s : la 3D ne clignote pas, ne repart pas en dessin
+      assert.ok(await page.$(".demo-stage.is-3d"), `3D toujours affichée (${i * 100} ms)`);
+      await sleep(100);
+    }
+    assert.equal(await page.$eval(".demo-fail", e => e.hidden), true);
+    assert.equal(await page.$eval(".demo-3d", c => !!c.getContext("webgl")), true, "la démo tourne en WebGL 1");
     await closeSheets(page);
     assert.deepEqual(errors, []);
   } finally { await app.close(); }

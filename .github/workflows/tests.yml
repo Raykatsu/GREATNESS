@@ -36,3 +36,24 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Tests dans un iPhone simulé
         run: npm run test:browser
+
+  # La démo 3D dans le moteur de Safari (WebKit, celui de l'iPhone), sur Mac et sur Linux : le corps anatomique doit
+  # s'afficher pour chaque démo essayée, sinon le test donne la cause exacte
+  webkit:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Navigateur WebKit (Safari)
+        run: npx playwright install --with-deps webkit
+      - name: Démos 3D dans WebKit
+        run: npm run test:webkit
