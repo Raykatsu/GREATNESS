@@ -337,6 +337,9 @@ function render() {
   }).join("");
   const msg = S.log[0];
   const msgKey = msg ? msg.title + msg.text : "";
+  // pourquoi cette charge : avant la 1re série, la progression depuis la dernière séance ; ensuite, le dernier ajustement
+  // (autorégulation), gardé tant qu'il n'est pas déjà le message du coach affiché plus bas
+  const reason = ex.done.length ? ex.adjust : last && ex.why ? { move: ex.move, why: ex.why } : null;
   const freshMsg = msgKey !== lastMsgKey;
   lastMsgKey = msgKey;
   const scroller = $(".live", overlay());
@@ -384,7 +387,7 @@ function render() {
     ${ex.suggest && !ex.done.length && EXERCISES[ex.suggest.id] ? `<div class="kin-suggest"><p class="small"><b>Suggestion du coach.</b> ${esc(ex.suggest.why)}</p>
       <div class="acts"><button class="btn btn-primary btn-sm" id="sg-yes">${I.swap} Remplacer</button><button class="btn btn-soft btn-sm" id="sg-no">Garder le mien</button></div></div>` : ""}
     <p class="ex-last">${I.clock}<span>${last ? `Dernière fois : <b>${last.map(s => fmtSet(s, ex)).join(" · ")}</b>` : "Première fois : je calibre dès la première série."}</span></p>
-    ${!simple && last && ex.why && !ex.done.length ? `<p class="ex-why mv-${ex.move || "same"}"><i aria-hidden="true">${ex.move === "up" ? "↑" : ex.move === "down" ? "↓" : "→"}</i><span>${esc(ex.why)}</span></p>` : ""}
+    ${!simple && reason?.why && reason.why !== msg?.text ? `<p class="ex-why mv-${reason.move || "same"}"><i aria-hidden="true">${reason.move === "up" ? "↑" : reason.move === "down" ? "↓" : "→"}</i><span>${esc(reason.why)}</span></p>` : ""}
     ${note ? `<button class="note-line" id="note-show">${I.edit}<span>${esc(note)}</span></button>` : ""}
 
     <div class="sets ${load ? "" : "noload"}">
@@ -806,6 +809,8 @@ function askCoach({ q: asked = "", voice = false } = {}) {
     acts.innerHTML = "";
     if (k === "harder" || k === "easier") {
       const t = adjust(k === "harder" ? 1 : -1);
+      // la raison affichée sous l'exercice suit ce choix (sinon elle annoncerait encore l'ajustement automatique d'avant)
+      ex.adjust = { move: k === "harder" ? "up" : "down", why: t.replace(/\*\*/g, "") };
       render(); sub();
       const tq = k === "harder" ? techniqueFor(ex.id) : null; // intermédiaire ou avancé, isolation ou machine seulement
       say(`${t} ${k === "easier" ? "Garde une technique propre et 1 à 2 reps en réserve." : "Si ça reste facile, on remontera encore à la série suivante."}${tq ? ` Autre option, sur la dernière série : **${tq.name}**. ${tq.text}` : ""}`);

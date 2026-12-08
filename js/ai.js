@@ -95,7 +95,9 @@ export async function aiAdjust(session, lastSet, local) {
       "Série terminée. Voici l'état de la séance en JSON. Valide ou corrige la décision du moteur local pour la PROCHAINE série " +
       "de l'exercice en cours (ou du suivant s'il vient de changer) et donne une consigne. La décision dit aussi pourquoi cet " +
       "exercice (pourquoi_exercice, fonction) et pourquoi cette charge (pourquoi_charge) : garde ce raisonnement, et respecte " +
-      "les zones sensibles (zones_sensibles).\n\n" + JSON.stringify(payload) }],
+      "les zones sensibles (zones_sensibles).\n" +
+      "Elle vient de l'autorégulation : réserve estimée d'après le ressenti, fatigue d'une série à l'autre apprise sur ses séances. " +
+      "Après une série à la limite (ressenti 9,5 ou plus) ou sur une charge imposée, jamais plus lourd.\n\n" + JSON.stringify(payload) }],
   }), 20000);
   const txt = textOf(msg);
   if (!txt) return null;
